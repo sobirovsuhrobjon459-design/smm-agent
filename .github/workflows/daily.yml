@@ -1,0 +1,25 @@
+name: Kunlik qoralama
+
+on:
+  schedule:
+    - cron: "17 3 * * *"   # har kuni 08:17 (Toshkent vaqti)
+  workflow_dispatch:        # telefondan qo'lda ishga tushirish uchun
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m agent.daily
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+          TELEGRAM_ADMIN_ID: ${{ secrets.TELEGRAM_ADMIN_ID }}
+          POSTS_PER_DAY: ${{ vars.POSTS_PER_DAY }}
+          CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
