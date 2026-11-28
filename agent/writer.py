@@ -6,7 +6,7 @@ from . import config
 FORMAT_RULES = """\
 Javob formati:
 - Faqat tayyor post matnini qaytaring: kirish so'zlari, izoh va "Mana post:" kabi gaplar yozmang.
-- Telegram HTML formatidan foydalaning, faqat shu teglar mumkin: <b>, <i>, <u>, <s>, <a href="...">, <code>, <blockquote>.
+- Telegram HTML formatidan foydalaning, faqat shu teglar mumkin: <b>, <i>, <u>, <s>, <a href="...">, <code>, <blockquote>, <tg-spoiler>.
 - Markdown (**qalin**, # sarlavha) ishlatmang.
 - Matnda <, > yoki & belgisi kerak bo'lsa, &lt; &gt; &amp; deb yozing.
 - Post 1500 belgidan oshmasin."""
