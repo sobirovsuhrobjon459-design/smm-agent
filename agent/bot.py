@@ -28,7 +28,7 @@ Har kuni sizga qoralama post yuboraman. Tugmalar:
 • /reja: 7 kunlik kontent reja
 • /post: o'zim mavzu tanlab qoralama yozaman
 
-Bot har ~15 daqiqada javob beradi (GitHub Actions jadvali bo'yicha)."""
+Bot har ~30 daqiqada javob beradi (GitHub Actions jadvali bo'yicha)."""
 
 
 class Bot:

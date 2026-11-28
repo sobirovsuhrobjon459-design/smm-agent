@@ -18,7 +18,7 @@ Siz ✅ bossangiz, post kanalga chiqadi. Server kerak emas, hammasi GitHub Actio
 | `/reja` | 7 kunlik kontent reja |
 | `/post` | Mavzuni o'zi tanlab yozadi |
 
-Bot har ~15 daqiqada javob beradi, darhol emas.
+Bot har ~30 daqiqada javob beradi, darhol emas. Shoshilinch bo'lsa: Actions → "Bot javoblari" → *Run workflow*.
 
 ## Sozlash (telefondan ~15 daqiqa)
 
@@ -46,12 +46,12 @@ Ixtiyoriy (*Variables* bo'limida): `POSTS_PER_DAY` (kuniga nechta qoralama, 1–
 **7. `brand.md` faylini to'ldiring.** Bu eng muhim qadam: agent sizning ovozingizda shu fayl asosida yozadi.
 
 **8. Sinab ko'ring.** Actions → "Kunlik qoralama" → *Run workflow*. Bir daqiqada qoralama keladi.
-✅ bosing, keyin "Bot javoblari" → *Run workflow* (yoki 15 daqiqa kuting).
+✅ bosing, keyin "Bot javoblari" → *Run workflow* (yoki 30 daqiqa kuting).
 
 ## Eslatmalar
 - Tokenlar faqat GitHub Secrets'da turadi, kodga yozilmaydi. Botning buyruqlarini faqat siz (`TELEGRAM_ADMIN_ID`) bera olasiz.
 - Kanalga chiqqan postlar `data/history.jsonl` ga yoziladi, agent shu bilan bir mavzuni takrorlamaydi.
-- Repo **public** bo'lsa, GitHub Actions cheksiz bepul. **Private** bo'lsa, oyiga 2000 daqiqa beriladi, bunda `poll.yml` dagi `*/15` ni `*/30` ga o'zgartiring.
+- Repo private: GitHub oyiga 2000 bepul daqiqa beradi. Shunga sig'ishi uchun bot har 30 daqiqada tekshiradi (`poll.yml`). Tezroq kerak bo'lsa, reponi public qilib, `*/30` ni `*/15` ga o'zgartirish mumkin.
 - GitHub 60 kun hech o'zgarish bo'lmagan repoda jadvalni to'xtatadi. Post chiqib tursa, bu muammo bo'lmaydi.
 
 ## Keyingi bosqichlar

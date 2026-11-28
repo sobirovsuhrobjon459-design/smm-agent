@@ -2,7 +2,7 @@ name: Bot javoblari
 
 on:
   schedule:
-    - cron: "*/15 * * * *"  # har 15 daqiqada (GitHub ba'zan biroz kechiktiradi)
+    - cron: "*/30 * * * *"  # har 30 daqiqada (private repo bepul limitiga sig'adi; GitHub ba'zan biroz kechiktiradi)
   workflow_dispatch:
 
 permissions:
