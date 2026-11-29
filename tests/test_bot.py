@@ -1,89 +1,15 @@
 """Soxta Telegram va soxta Claude bilan bot mantiqini tekshirish."""
-import json
-from datetime import datetime, time
 from types import SimpleNamespace
 
 import pytest
 
-from agent import bot as botmod, config, poll, schedule
-from agent.telegram_api import Telegram, TelegramError, strip_html
-
-ADMIN = 111
-CHANNEL = "@kanal"
-NO_IMAGE = {"kind": "none", "title": "", "lines": [], "functions": [], "x_min": -5, "x_max": 5}
-QUIZ = {"topic": "Logarifm", "hashtag": "logarifm", "question": r"$\log_{2} 8 = ?$",
-        "options": ["$2$", "$3$", "$4$", "$8$"], "poll_options": ["2", "3", "4", "8"],
-        "correct": 1, "explanation": "2³ = 8, demak javob 3."}
+from agent import autopost, bot as botmod, config, history
+from agent.telegram_api import TelegramError, strip_html
+from conftest import ADMIN, CHANNEL, NO_IMAGE, FakeAI, FakeTG, history_lines
 
 
-class FakeAI:
-    """Soxta Claude: structured output so'ralsa, sxemaga mos JSON qaytaradi."""
-
-    def __init__(self):
-        self.prompts = []
-        self.kwargs = []
-        self.messages = self
-        self.beta = SimpleNamespace(messages=self)
-        self.image = NO_IMAGE
-        self.verify = [1]  # tekshiruvchi qaytaradigan javoblar navbati
-
-    def create(self, **kw):
-        self.prompts.append(kw["messages"][0]["content"])
-        self.kwargs.append(kw)
-        props = kw.get("output_config", {}).get("format", {}).get("schema", {}).get("properties", {})
-        if "image" in props:
-            assert "<brend>" in kw["system"]
-            text = json.dumps({"text": f"<b>Post {len(self.prompts)}</b>", "image": self.image})
-        elif "poll_options" in props:
-            text = json.dumps(QUIZ)
-        elif "answer" in props:
-            ans = self.verify.pop(0) if len(self.verify) > 1 else self.verify[0]
-            text = json.dumps({"working": "...", "answer": ans})
-        else:
-            text = f"<b>Matn {len(self.prompts)}</b>"
-        return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=text)])
-
-
-class FakeTG:
-    def __init__(self, updates=None, fail=None):
-        self.calls = []
-        self.updates = updates or []
-        self.fail = fail or {}
-        self.mid = 100
-
-    def call(self, method, **p):
-        self.calls.append((method, p))
-        if method in self.fail:
-            raise TelegramError(self.fail[method])
-        if method == "getUpdates":
-            return self.updates if "offset" not in p else []
-        self.mid += 1
-        return {"message_id": self.mid}
-
-    def call_files(self, method, files, **p):
-        assert files["photo"][1][:8] == b"\x89PNG\r\n\x1a\n"
-        return self.call(method, _file=True, **p)
-
-    send_html = Telegram.send_html
-    edit_html = Telegram.edit_html
-    send_photo = Telegram.send_photo
-
-    def methods(self):
-        return [m for m, _ in self.calls]
-
-    def sent(self, method, **match):
-        return [p for m, p in self.calls if m == method and all(p.get(k) == v for k, v in match.items())]
-
-
-@pytest.fixture(autouse=True)
-def tmp_data(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "HISTORY_FILE", tmp_path / "history.jsonl")
-    monkeypatch.setattr(config, "QUEUE_FILE", tmp_path / "queue.json")
-    monkeypatch.setenv("PUBLISH_TIMES", "09:00,19:00")
-
-
-def make(updates=None, fail=None):
-    tg = FakeTG(updates, fail)
+def make(fail=None):
+    tg = FakeTG(fail)
     ai = FakeAI()
     return botmod.Bot(tg, ADMIN, CHANNEL, ai=ai), tg, ai
 
@@ -121,9 +47,54 @@ def text_msg(text, uid=ADMIN, reply=None):
     return {"update_id": 2, "message": m}
 
 
+# --- avtomatik postlar ---
+
+def test_auto_post_goes_straight_to_channel_and_is_recorded():
+    b, tg, ai = make()
+    assert b.auto_post("post") == "post"
+    send, = tg.sent("sendMessage")
+    assert send["chat_id"] == CHANNEL and send.get("reply_markup") is None
+    entry, = history_lines()
+    assert entry["auto"] and entry["kind"] == "post" and entry["mids"] == [101]
+    assert entry["details"]["text"] == "Post 1" and entry["date"] == history.today()
+
+
+def test_auto_quiz_posts_image_and_quiz_with_answer_details():
+    b, tg, ai = make()
+    assert b.auto_post("test") == "test"
+    photo, = tg.sent("sendPhoto", chat_id=CHANNEL)
+    pollp, = tg.sent("sendPoll", chat_id=CHANNEL)
+    assert pollp["type"] == "quiz" and pollp["correct_option_id"] == 1 and pollp["reply_markup"] is None
+    assert pollp["reply_parameters"]["message_id"] == 101
+    entry, = history_lines()
+    assert entry["mids"] == [101, 102] and entry["details"]["togri_javob"] == "B"
+    assert entry["details"]["variantlar"]["B"] == "3" and "log" in entry["details"]["savol"]
+
+
+def test_auto_quiz_that_fails_verification_is_not_published():
+    b, tg, ai = make()
+    ai.verify = [2, 0]  # tekshiruvchi ikki marta ham boshqa javob topadi
+    assert b.auto_post("test") == "post"
+    assert not tg.sent("sendPoll")
+    warn = tg.sent("sendMessage", chat_id=ADMIN)
+    assert warn and "chiqarilmadi" in warn[0]["text"]
+    assert tg.sent("sendMessage", chat_id=CHANNEL)
+
+
+def test_autopost_follows_daily_plan(monkeypatch):
+    assert [autopost.choose(["post", "test"], n) for n in range(4)] == ["post", "test", "post", "test"]
+    monkeypatch.setenv("AUTO_PLAN", "test, post, nimadir")
+    assert config.auto_plan() == ["test", "post"]
+    monkeypatch.setenv("AUTO_PLAN", "")
+    assert config.auto_plan() == ["post", "test", "post", "test"]
+    history.add("eski", auto=True, kind="post")
+    history.add("qo'lda")
+    assert history.auto_count_today() == 1
+
+
 # --- qoralamalar ---
 
-def test_daily_draft_goes_to_admin_with_buttons():
+def test_draft_goes_to_admin_with_buttons():
     b, tg, ai = make()
     b.send_draft()
     method, p = tg.calls[0]
@@ -170,28 +141,29 @@ def test_quiz_sends_image_then_quiz_poll_replying_to_it():
 
 def test_quiz_mismatch_retries_then_warns():
     b, tg, ai = make()
-    ai.verify = [2, 0]  # ikki marta ham tekshiruvchi boshqa javob topadi
+    ai.verify = [2, 0]
     b.send_quiz()
     assert sum("poll_options" in str(k.get("output_config")) for k in ai.kwargs) == 2
     warn = [p for p in tg.sent("sendMessage") if "⚠️" in p["text"]]
     assert warn and "A" in warn[0]["text"] and "B" in warn[0]["text"]
 
 
-# --- tasdiqlash va kanalga chiqarish ---
+# --- qoralamani kanalga chiqarish ---
 
 def test_publish_now_posts_text_with_formatting_and_logs_history():
     b, tg, _ = make()
     b.handle(press("now"))
     send = tg.sent("sendMessage", chat_id=CHANNEL)[0]
     assert send["text"] == "Salom dunyo" and send["entities"]
-    assert "editMessageReplyMarkup" in tg.methods()
-    entry = json.loads(config.HISTORY_FILE.read_text(encoding="utf-8").strip())
-    assert entry["preview"] == "Salom dunyo"
+    assert tg.sent("editMessageReplyMarkup")[-1]["reply_markup"] == botmod.DONE_KEYBOARD
+    entry, = history_lines()
+    assert entry["preview"] == "Salom dunyo" and entry["mids"] == [101]
 
 
-def test_old_ok_button_still_publishes():
+@pytest.mark.parametrize("old", ["ok", "q"])
+def test_old_buttons_still_publish(old):
     b, tg, _ = make()
-    b.handle(press("ok"))
+    b.handle(press(old))
     assert tg.sent("sendMessage", chat_id=CHANNEL)
 
 
@@ -202,85 +174,24 @@ def test_publish_quiz_copies_photo_and_quiz_to_channel():
     pollp, = tg.sent("sendPoll", chat_id=CHANNEL)
     assert photo["photo"] == "BIG" and photo["caption_entities"]
     assert pollp["type"] == "quiz" and pollp["correct_option_id"] == 1 and pollp["is_anonymous"] is True
+    assert pollp["reply_parameters"]["message_id"] == 101
     assert tg.methods().index("sendPhoto") < tg.methods().index("sendPoll")
 
 
-def test_queue_then_publish_when_due():
-    b, tg, _ = make()
-    b.handle(press("q", msg=quiz_msg()))
-    assert not tg.sent("sendPoll", chat_id=CHANNEL)
-    (item,) = schedule.load()
-    assert item["parts"][0]["type"] == "photo" and item["parts"][1]["type"] == "poll"
-    kb = tg.sent("editMessageReplyMarkup")[-1]["reply_markup"]
-    assert "chiqadi" in kb["inline_keyboard"][0][0]["text"]
-
-    assert b.publish_due() == 0  # vaqti hali kelmagan
-    later = datetime.fromisoformat(item["due"])
-    schedule_now = schedule.now
-    schedule.now = lambda: later
-    try:
-        assert b.publish_due() == 1
-    finally:
-        schedule.now = schedule_now
-    assert tg.sent("sendPoll", chat_id=CHANNEL) and schedule.load() == []
-    assert tg.sent("editMessageReplyMarkup")[-1]["reply_markup"] == botmod.DONE_KEYBOARD
-
-
 def test_double_press_publishes_only_once():
-    b, tg, _ = make(updates=[press("now", msg=quiz_msg()), press("now", msg=quiz_msg())])
-    poll.run(b)
+    b, tg, _ = make()
+    b.handle(press("now", msg=quiz_msg()))
+    b.handle(press("now", msg=quiz_msg()))
     assert len(tg.sent("sendPoll", chat_id=CHANNEL)) == 1
-    assert len(tg.sent("sendPhoto", chat_id=CHANNEL)) == 1
     answers = [p["text"] for p in tg.sent("answerCallbackQuery")]
     assert answers == ["Kanalga joylandi ✅", "Bu post allaqachon kanalga joylangan"]
 
 
-def test_double_queue_press_queues_once_and_now_takes_it_out():
+def test_old_queue_buttons_explain_queue_is_gone():
     b, tg, _ = make()
-    b.handle(press("q"))
-    b.handle(press("q"))
-    assert len(schedule.load()) == 1
-    b.handle(press("now"))  # eski klaviaturadagi ⚡: navbatdan olib, darhol chiqaradi
-    assert schedule.load() == [] and len(tg.sent("sendMessage", chat_id=CHANNEL)) == 1
-    b.handle(press("now"))
-    assert len(tg.sent("sendMessage", chat_id=CHANNEL)) == 1
-
-
-def test_queue_off_publishes_immediately(monkeypatch):
-    monkeypatch.setenv("PUBLISH_TIMES", "off")
-    b, tg, _ = make()
-    b.handle(press("q"))
-    assert tg.sent("sendMessage", chat_id=CHANNEL) and schedule.load() == []
-
-
-def test_queue_list_cancel_and_publish_now():
-    b, tg, _ = make()
-    b.handle(press("q", msg=draft_msg("Birinchi", mid=5)))
-    b.handle(press("q", msg=draft_msg("Ikkinchi", mid=8)))
-    a, c = schedule.load()
-    assert a["due"] != c["due"]  # bir vaqtga ikkita post qo'yilmaydi
-
-    b.handle(text_msg("/navbat"))
-    listing = tg.sent("sendMessage", chat_id=ADMIN)[-1]
-    assert "Birinchi" in listing["text"] and len(listing["reply_markup"]["inline_keyboard"]) == 2
-
-    b.handle(press(f"del:{a['id']}", msg={**draft_msg("ro'yxat", mid=50)}))
-    assert [i["id"] for i in schedule.load()] == [c["id"]]
-    restored = [p for p in tg.sent("editMessageReplyMarkup") if p["message_id"] == a["admin_mid"]][-1]
-    assert restored["reply_markup"] == botmod.DRAFT_KEYBOARD
-
-    b.handle(press(f"pub:{c['id']}", msg={**draft_msg("ro'yxat", mid=50)}))
-    assert tg.sent("sendMessage", chat_id=CHANNEL, text="Ikkinchi") and schedule.load() == []
-
-
-def test_next_slot_skips_taken_and_past_times():
-    tz = config.TZ
-    times = [time(9), time(19)]
-    now = datetime(2026, 11, 29, 18, 58, tzinfo=tz)
-    first = schedule.next_slot(now, times, set())
-    assert first == datetime(2026, 11, 30, 9, tzinfo=tz)  # 19:00 ga 2 daqiqa qolgan: juda yaqin
-    second = schedule.next_slot(now, times, {first.isoformat()})
-    assert second == datetime(2026, 11, 30, 19, tzinfo=tz)
+    b.handle(press("pub:abc"))
+    assert not tg.sent("sendMessage", chat_id=CHANNEL)
+    assert "avtomatik" in tg.sent("answerCallbackQuery")[0]["text"]
 
 
 # --- boshqa tugmalar va buyruqlar ---
@@ -304,8 +215,7 @@ def test_redo_quiz_makes_new_quiz_on_same_topic_and_deletes_old():
     b.handle(press("redo", msg=quiz_msg()))
     assert "Logarifm" in ai.prompts[0]
     assert tg.sent("sendPoll", chat_id=ADMIN)
-    deleted = {p["message_id"] for p in tg.sent("deleteMessage")}
-    assert deleted == {6, 4}
+    assert {p["message_id"] for p in tg.sent("deleteMessage")} == {6, 4}
 
 
 def test_reject_deletes_or_falls_back():
@@ -327,7 +237,7 @@ def test_text_becomes_topic_and_reply_becomes_instruction():
     assert "Eski post" in ai.prompts[1] and "qisqaroq qil" in ai.prompts[1]
 
 
-def test_commands():
+def test_commands(monkeypatch):
     b, tg, ai = make()
     b.handle(text_msg("/reja"))
     assert "7 kunlik" in ai.prompts[-1]
@@ -339,7 +249,12 @@ def test_commands():
     assert "trigonometriya" in ai.prompts[-2] and tg.sent("sendPoll")
     n = len(ai.prompts)
     b.handle(text_msg("/start"))
+    b.handle(text_msg("/navbat"))
     assert len(ai.prompts) == n
+    ran = []
+    monkeypatch.setattr(botmod.check, "run", lambda: ran.append(1))
+    b.handle(text_msg("/holat"))
+    assert ran == [1]
 
 
 def test_instagram_sends_image_and_plain_caption():
@@ -364,19 +279,6 @@ def test_bad_html_falls_back_to_plain_text():
     tg.call = call
     tg.send_html(ADMIN, "<b>Salom &amp; xayr")
     assert calls[-1]["text"] == "Salom & xayr" and "parse_mode" not in calls[-1]
-
-
-def test_poll_marks_read_before_handling_and_survives_errors():
-    ups = [press("now"), text_msg("mavzu")]
-    b, tg, ai = make(updates=ups)
-    ai.create = lambda **kw: (_ for _ in ()).throw(RuntimeError("API xato"))
-    assert poll.run(b) == 2
-    m = tg.methods()
-    # birinchi update: avval belgilash, keyin kanalga yuborish
-    assert m.index("getUpdates", 1) < m.index("sendMessage")
-    # ikkinchi update xato berdi, admin ogohlantirildi
-    warn = tg.sent("sendMessage", chat_id=ADMIN)
-    assert warn and "API xato" in warn[-1]["text"]
 
 
 def test_refusal_raises_clear_error():

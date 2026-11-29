@@ -1,39 +1,94 @@
-"""Kanalga chiqqan postlar tarixi (takrorlanmaslik uchun)."""
+"""Kanalga chiqqan postlar tarixi (data/history.jsonl).
+
+Ikki vazifasi bor: agent mavzularni takrorlamaydi va izohlarga javob berayotganda post mazmunini
+(test savoli, to'g'ri javob, yechim) biladi. Serverda tarix GitHub'dan o'qiladi (HISTORY_URL),
+chunki avtomatik postlarni GitHub Actions chiqaradi va tarixni repo'ga yozadi.
+"""
 import json
-from datetime import datetime, timezone
+import time
+from datetime import datetime
+
+import requests
 
 from . import config
 
+REMOTE_TTL = 120  # soniya: GitHub'dagi tarix shuncha vaqt keshda turadi
+_remote = {"at": None, "items": []}
+
+
+def _parse(text: str) -> list[dict]:
+    items = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(item, dict):
+            items.append(item)
+    return items
+
+
+def _local() -> list[dict]:
+    path = config.HISTORY_FILE
+    return _parse(path.read_text(encoding="utf-8")) if path.exists() else []
+
+
+def _remote_items() -> list[dict]:
+    url = config.history_url()
+    if not url:
+        return []
+    now = time.monotonic()
+    if _remote["at"] is not None and now - _remote["at"] < REMOTE_TTL:
+        return _remote["items"]
+    try:
+        resp = requests.get(url, timeout=5)
+        if resp.status_code == 200:
+            _remote["items"] = _parse(resp.text)
+    except requests.RequestException:
+        pass  # tarmoq xatosi: eski nusxa bilan davom etamiz
+    _remote["at"] = now
+    return _remote["items"]
+
+
+def entries() -> list[dict]:
+    return _remote_items() + _local()
+
+
+def today() -> str:
+    return datetime.now(config.TZ).strftime("%Y-%m-%d")
+
 
 def recent(n: int = 15) -> list[str]:
-    path = config.HISTORY_FILE
-    if not path.exists():
-        return []
-    items = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line:
-            try:
-                items.append(json.loads(line)["preview"])
-            except (ValueError, KeyError):
-                continue
-    return items[-n:]
+    return [e["preview"] for e in entries() if e.get("preview")][-n:]
 
 
 def published(key: str) -> bool:
     """Shu qoralama (admin chatidagi xabar) allaqachon kanalga chiqqanmi."""
-    path = config.HISTORY_FILE
-    if not key or not path.exists():
-        return False
-    return f'"key": "{key}"' in path.read_text(encoding="utf-8")
+    return bool(key) and any(e.get("key") == key for e in _local())
 
 
-def add(text: str, key: str | None = None) -> None:
+def find(channel_mid: int) -> dict | None:
+    """Kanaldagi xabar raqami bo'yicha post yozuvini topadi."""
+    for e in reversed(entries()):
+        if channel_mid in (e.get("mids") or []):
+            return e
+    return None
+
+
+def auto_count_today() -> int:
+    day = today()
+    return sum(1 for e in _local() if e.get("auto") and e.get("date") == day)
+
+
+def add(text: str, key: str | None = None, **extra) -> None:
     path = config.HISTORY_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
-    preview = " ".join(text.split())[:200]
-    entry = {"date": datetime.now(timezone.utc).strftime("%Y-%m-%d"), "preview": preview}
+    entry = {"date": today(), "preview": " ".join(text.split())[:200]}
     if key:
         entry["key"] = key
+    entry.update({k: v for k, v in extra.items() if v is not None})
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")

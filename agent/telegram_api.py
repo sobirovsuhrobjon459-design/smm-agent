@@ -30,11 +30,22 @@ def _reply(reply_to):
 class Telegram:
     def __init__(self, token: str, session=None):
         self._base = f"https://api.telegram.org/bot{token}/"
+        self._file_base = f"https://api.telegram.org/file/bot{token}/"
         self._http = session or requests.Session()
 
     def call(self, method: str, **params):
         params = {k: v for k, v in params.items() if v is not None}
         return _result(method, self._http.post(self._base + method, json=params, timeout=60))
+
+    def download(self, file_id: str, max_bytes: int = 5_000_000) -> bytes:
+        """Telegram'dagi faylni (masalan, izohdagi rasmni) yuklab oladi."""
+        info = self.call("getFile", file_id=file_id)
+        if int(info.get("file_size") or 0) > max_bytes:
+            raise TelegramError("getFile: fayl juda katta")
+        resp = self._http.get(self._file_base + info["file_path"], timeout=60)
+        if resp.status_code != 200:
+            raise TelegramError(f"getFile: HTTP {resp.status_code}")
+        return resp.content
 
     def call_files(self, method: str, files: dict, **params):
         """Fayl yuklash (multipart). Murakkab maydonlar JSON qilib yuboriladi."""

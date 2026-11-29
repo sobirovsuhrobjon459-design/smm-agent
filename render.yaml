@@ -1,0 +1,31 @@
+# Render Blueprint: Render → New → Blueprint → shu repo'ni tanlang.
+# Server izohlarga va bot buyruqlariga darhol javob beradi. Postlarni esa GitHub Actions chiqaradi.
+services:
+  - type: web
+    name: smm-agent
+    runtime: python
+    plan: free              # bepul: 15 daqiqa jim tursa uxlaydi, birinchi javob ~1 daqiqa kechikadi; starter ($7) uxlamaydi
+    region: frankfurt
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m agent.server
+    healthCheckPath: /
+    autoDeploy: true
+    buildFilter:
+      paths:                # post tarixi (data/) o'zgarganda server qayta yig'ilmasin
+        - agent/**
+        - brand.md
+        - requirements.txt
+        - render.yaml
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHANNEL_ID
+        sync: false
+      - key: TELEGRAM_ADMIN_ID
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: HISTORY_URL
+        value: https://raw.githubusercontent.com/sobirovsuhrobjon459-design/smm-agent/main/data/history.jsonl

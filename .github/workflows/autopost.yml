@@ -1,19 +1,28 @@
-name: Bot javoblari
+name: Avtomatik post
 
 on:
-  schedule:
-    - cron: "*/5 * * * *"   # har 5 daqiqada (public repoda Actions bepul; GitHub ba'zan biroz kechiktiradi)
-  workflow_dispatch:
+  schedule:                 # Toshkent vaqti = UTC + 5. GitHub ba'zan 5–15 daqiqa kechiktiradi.
+    - cron: "5 3 * * *"     # 08:05
+    - cron: "5 8 * * *"     # 13:05
+    - cron: "5 12 * * *"    # 17:05
+    - cron: "5 16 * * *"    # 21:05
+  workflow_dispatch:        # qo'lda: Actions → Avtomatik post → Run workflow
+    inputs:
+      kind:
+        description: "Nima chiqsin: auto (navbat bo'yicha), post yoki test"
+        default: auto
+        type: choice
+        options: [auto, post, test]
 
 permissions:
-  contents: write           # post tarixi va navbatni (data/) saqlash uchun
+  contents: write           # post tarixini (data/history.jsonl) saqlash uchun
 
 concurrency:
-  group: poll
+  group: autopost
   cancel-in-progress: false
 
 jobs:
-  poll:
+  post:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -22,17 +31,19 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
-      - run: python -m agent.poll
+      - run: python -m agent.autopost
         env:
+          POST_KIND: ${{ inputs.kind }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
           TELEGRAM_ADMIN_ID: ${{ secrets.TELEGRAM_ADMIN_ID }}
-          CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
-          PUBLISH_TIMES: ${{ vars.PUBLISH_TIMES }}
+          AUTO_PLAN: ${{ vars.AUTO_PLAN }}
           CARD_TITLE: ${{ vars.CARD_TITLE }}
           CARD_THEME: ${{ vars.CARD_THEME }}
+          CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
       - name: Post tarixini saqlash
+        if: always()
         run: |
           git config user.name "smm-agent"
           git config user.email "smm-agent@users.noreply.github.com"

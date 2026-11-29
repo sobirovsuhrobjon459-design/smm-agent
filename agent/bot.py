@@ -1,16 +1,17 @@
-"""Bot mantiqi: qoralamalar (matn, rasmli post, test), tasdiqlash, navbat va buyruqlar."""
+"""Bot mantiqi: kanalga avtomatik postlar, admin qoralamalari (matn, rasmli post, test) va buyruqlar."""
 import html
 import logging
 import re
+import threading
 
-from . import config, history, images, schedule, writer
+from . import check, config, history, images, writer
 from .telegram_api import CAPTION_LIMIT, Telegram, TelegramError, strip_html, visible_len
 
 log = logging.getLogger("smm-agent")
 
 DRAFT_KEYBOARD = {
     "inline_keyboard": [
-        [{"text": "⏰ Navbatga", "callback_data": "q"}, {"text": "⚡ Hozir joylash", "callback_data": "now"}],
+        [{"text": "⚡ Kanalga joylash", "callback_data": "now"}],
         [{"text": "🔄 Boshqa variant", "callback_data": "redo"}, {"text": "❌ O'chirish", "callback_data": "no"}],
     ]
 }
@@ -19,24 +20,22 @@ POLL_QUESTION = "To'g'ri javobni belgilang 👇"
 
 HELP = """<b>SMM agent</b> 🤖
 
-Har kuni sizga qoralama post va test yuboraman. Tugmalar:
-⏰ Navbatga: post belgilangan vaqtda kanalga chiqadi
-⚡ Hozir joylash: darhol kanalga chiqaradi
-🔄 Boshqa variant: shu mavzuda yangidan yozadi
-❌ O'chirish: qoralamani o'chiradi
+Kanalga har kuni 4 ta post o'zim chiqaraman (post va test almashib turadi).
+Post ostidagi savol va masalalarga darhol javob beraman. Javob bera olmasam, sizga xabar yuboraman.
 
-<b>Buyruqlar:</b>
-• Istalgan matn yozing: shu mavzuda post tayyorlayman
-• Qoralamaga <i>reply</i> qilib ko'rsatma yozing ("qisqaroq qil", "osonroq misol"): qayta yozaman
-• /test [mavzu]: rasmli test savoli + quiz so'rovnoma
+<b>Qo'lda post qilish:</b>
+• Istalgan matn yozing: shu mavzuda qoralama tayyorlayman
 • /post [mavzu]: post (kerak bo'lsa formula yoki grafik rasmi bilan)
-• /navbat: kanalga chiqishini kutayotgan postlar
+• /test [mavzu]: rasmli test savoli + quiz so'rovnoma
+• Qoralamaga <i>reply</i> qilib ko'rsatma yozing ("qisqaroq qil", "osonroq misol"): qayta yozaman
+Qoralama tugmalari: ⚡ kanalga joylash · 🔄 boshqa variant · ❌ o'chirish
+
+<b>Boshqa buyruqlar:</b>
 • /reja: 7 kunlik kontent reja
 • /insta [mavzu]: Instagram uchun rasm + izoh
 • /youtube mavzu: Shorts ssenariysi, sarlavha, teglar
 • /reklama maqsad: reklama matnlari va auditoriya
-
-Bot har ~5 daqiqada javob beradi (GitHub Actions jadvali bo'yicha)."""
+• /holat: sozlamalarni tekshirish (kanal, izohlar guruhi, server)"""
 
 
 def _clip(text: str, limit: int) -> str:
@@ -55,6 +54,13 @@ class Bot:
         self.admin = admin_id
         self.channel = channel_id
         self.ai = ai  # testlar uchun soxta Claude mijozi
+        self._publish_lock = threading.Lock()  # tugma ikki marta bosilsa, post ikki marta chiqmasin
+
+    def notify(self, text: str) -> None:
+        try:
+            self.tg.call("sendMessage", chat_id=self.admin, text=text[:4096])
+        except TelegramError:
+            log.exception("Adminga xabar yuborilmadi")
 
     # --- rasmlar ---
     def _render(self, spec: dict | None) -> bytes | None:
@@ -71,21 +77,40 @@ class Bot:
             log.exception("Rasm chizilmadi, post rasmsiz yuboriladi")
         return None
 
-    # --- qoralamalar ---
-    def send_draft(self, topic: str | None = None):
-        post = writer.write_post(topic=topic, recent=history.recent(), client=self.ai)
-        return self._send_post(post)
-
-    def _send_post(self, post: dict):
+    # --- post va testni istalgan chatga yuborish ---
+    def _deliver_post(self, post: dict, chat_id, keyboard=None) -> list[dict]:
         text = post.get("text", "").strip()
         png = self._render(post.get("image"))
         if png is None:
-            return self.tg.send_html(self.admin, text, reply_markup=DRAFT_KEYBOARD)
+            return [self.tg.send_html(chat_id, text, reply_markup=keyboard)]
         if visible_len(text) <= CAPTION_LIMIT:
-            return self.tg.send_photo(self.admin, png, caption=text, reply_markup=DRAFT_KEYBOARD)
+            return [self.tg.send_photo(chat_id, png, caption=text, reply_markup=keyboard)]
         # Izoh rasmga sig'masa: avval rasm, keyin unga javob qilib matn (tugmalar matnda).
-        photo = self.tg.send_photo(self.admin, png)
-        return self.tg.send_html(self.admin, text, reply_markup=DRAFT_KEYBOARD, reply_to=photo["message_id"])
+        photo = self.tg.send_photo(chat_id, png)
+        return [photo, self.tg.send_html(chat_id, text, reply_markup=keyboard, reply_to=photo["message_id"])]
+
+    def _deliver_quiz(self, quiz: dict, chat_id, keyboard=None) -> list[dict]:
+        quiz_topic = _clip(quiz.get("topic", ""), 40)
+        tag = re.sub(r"[^0-9a-z_]", "", (quiz.get("hashtag") or "").lower())
+        caption = (f"🧮 <b>Test</b> · {html.escape(quiz_topic)}\n\n"
+                   "✍️ Avval o'zingiz yeching, keyin javobni pastda belgilang. Savol bo'lsa, izohda yozing.\n\n"
+                   + (f"#{tag} " if tag else "") + "#test")
+        name, handle = config.card_brand()
+        sent = []
+        try:
+            png = images.quiz_card(quiz["question"], quiz["options"], quiz_topic, name, handle)
+            sent.append(self.tg.send_photo(chat_id, png, caption=caption))
+            question = POLL_QUESTION
+        except Exception:
+            log.exception("Test rasmi chizilmadi, savol so'rovnoma matniga yoziladi")
+            question = _clip(re.sub(r"\$[^$]*\$", lambda m: images._plain_math(m[0]), quiz["question"]), 300)
+        sent.append(self.tg.call(
+            "sendPoll", chat_id=chat_id, question=question,
+            options=[{"text": _clip(o, 100)} for o in quiz["poll_options"]],
+            type="quiz", correct_option_id=int(quiz["correct"]),
+            explanation=_clip(quiz.get("explanation", ""), 200) or None, is_anonymous=True,
+            reply_parameters={"message_id": sent[0]["message_id"]} if sent else None, reply_markup=keyboard))
+        return sent
 
     def _make_quiz(self, topic: str | None) -> tuple[dict, str | None]:
         """Test tuzadi va mustaqil tekshiradi. Ikki urinishda ham mos kelmasa, ogohlantirish qaytaradi."""
@@ -109,34 +134,41 @@ class Bot:
             raise RuntimeError("Claude to'g'ri formatdagi test tuza olmadi, qayta urinib ko'ring")
         return quiz, warning
 
+    # --- avtomatik postlar (GitHub Actions kuniga 4 marta chaqiradi) ---
+    def auto_post(self, kind: str = "post") -> str:
+        """Kanalga tasdiqlashsiz bitta post yoki test chiqaradi. Test tekshiruvdan o'tmasa, o'rniga post chiqadi."""
+        if kind == "test":
+            try:
+                quiz, warning = self._make_quiz(None)
+            except Exception as e:
+                log.exception("Test tuzilmadi")
+                quiz, warning = None, str(e)
+            if quiz and not warning:
+                sent = self._deliver_quiz(quiz, self.channel)
+                history.add(f"Test · {quiz.get('topic', '')}: {quiz.get('question', '')}",
+                            kind="test", auto=True, mids=[m["message_id"] for m in sent], details=_quiz_details(quiz))
+                return "test"
+            self.notify(f"⚠️ Test tekshiruvdan o'tmadi, kanalga chiqarilmadi: {warning}\nO'rniga oddiy post chiqadi.")
+        post = writer.write_post(recent=history.recent(), client=self.ai)
+        sent = self._deliver_post(post, self.channel)
+        text = strip_html(post.get("text", ""))
+        history.add(text, kind="post", auto=True, mids=[m["message_id"] for m in sent],
+                    details={"text": text[:1500]})
+        return "post"
+
+    # --- admin qoralamalari ---
+    def send_draft(self, topic: str | None = None):
+        post = writer.write_post(topic=topic, recent=history.recent(), client=self.ai)
+        return self._deliver_post(post, self.admin, DRAFT_KEYBOARD)
+
     def send_quiz(self, topic: str | None = None):
         quiz, warning = self._make_quiz(topic)
-        correct = int(quiz["correct"])
-        quiz_topic = _clip(quiz.get("topic", ""), 40)
-        tag = re.sub(r"[^0-9a-z_]", "", (quiz.get("hashtag") or "").lower())
-        caption = (f"🧮 <b>Test</b> · {html.escape(quiz_topic)}\n\n"
-                   "✍️ Avval o'zingiz yeching, keyin javobni pastda belgilang.\n\n"
-                   + (f"#{tag} " if tag else "") + "#test")
-        name, handle = config.card_brand()
-        photo_id = None
-        try:
-            png = images.quiz_card(quiz["question"], quiz["options"], quiz_topic, name, handle)
-            photo_id = self.tg.send_photo(self.admin, png, caption=caption)["message_id"]
-            question = POLL_QUESTION
-        except Exception:
-            log.exception("Test rasmi chizilmadi, savol so'rovnoma matniga yoziladi")
-            question = _clip(re.sub(r"\$[^$]*\$", lambda m: images._plain_math(m[0]), quiz["question"]), 300)
-        poll = self.tg.call(
-            "sendPoll", chat_id=self.admin, question=question,
-            options=[{"text": _clip(o, 100)} for o in quiz["poll_options"]],
-            type="quiz", correct_option_id=correct, explanation=_clip(quiz.get("explanation", ""), 200) or None,
-            is_anonymous=True, reply_parameters={"message_id": photo_id} if photo_id else None,
-            reply_markup=DRAFT_KEYBOARD)
+        poll = self._deliver_quiz(quiz, self.admin, DRAFT_KEYBOARD)[-1]
         if warning:
             self.tg.send_html(self.admin, "⚠️ " + html.escape(warning), reply_to=poll["message_id"])
         return poll
 
-    # --- kanalga chiqarish ---
+    # --- qoralamani kanalga chiqarish ---
     @staticmethod
     def _parts(msg: dict) -> list[dict]:
         """Qoralama xabaridan kanalga chiqadigan qismlarni yig'adi (rasm + matn/so'rovnoma)."""
@@ -156,42 +188,33 @@ class Bot:
         return parts
 
     def publish(self, parts: list[dict], key: str | None = None) -> None:
+        mids, photo_mid = [], None
         for part in parts:
             if part["type"] == "text":
                 # Formatlash (qalin, kursiv, havolalar) entities orqali aynan ko'chiriladi.
-                self.tg.call("sendMessage", chat_id=self.channel, text=part["text"], entities=part.get("entities"),
-                             link_preview_options={"is_disabled": True})
+                m = self.tg.call("sendMessage", chat_id=self.channel, text=part["text"], entities=part.get("entities"),
+                                 link_preview_options={"is_disabled": True})
             elif part["type"] == "photo":
-                self.tg.call("sendPhoto", chat_id=self.channel, photo=part["file_id"], caption=part.get("caption"),
-                             caption_entities=part.get("caption_entities"))
-            elif part["type"] == "poll":
+                m = self.tg.call("sendPhoto", chat_id=self.channel, photo=part["file_id"], caption=part.get("caption"),
+                                 caption_entities=part.get("caption_entities"))
+                photo_mid = m.get("message_id")
+            else:
                 quiz = part.get("quiz") and part.get("correct") is not None
-                self.tg.call("sendPoll", chat_id=self.channel, question=part["question"],
-                             options=[{"text": o} for o in part["options"]], is_anonymous=True,
-                             type="quiz" if quiz else "regular",
-                             correct_option_id=part.get("correct") if quiz else None,
-                             explanation=part.get("explanation") if quiz else None,
-                             explanation_entities=part.get("explanation_entities") if quiz else None)
-        history.add(_preview(parts), key)
+                m = self.tg.call("sendPoll", chat_id=self.channel, question=part["question"],
+                                 options=[{"text": o} for o in part["options"]], is_anonymous=True,
+                                 type="quiz" if quiz else "regular",
+                                 correct_option_id=part.get("correct") if quiz else None,
+                                 explanation=part.get("explanation") if quiz else None,
+                                 explanation_entities=part.get("explanation_entities") if quiz else None,
+                                 reply_parameters={"message_id": photo_mid} if photo_mid else None)
+            mids.append(m.get("message_id"))
+        history.add(_preview(parts), key, mids=[m for m in mids if m])
 
     def _mark(self, chat_id, mid, keyboard) -> None:
         try:
             self.tg.call("editMessageReplyMarkup", chat_id=chat_id, message_id=mid, reply_markup=keyboard)
         except TelegramError:
             pass  # xabar o'chirilgan yoki o'zgarmagan bo'lsa, muhim emas
-
-    def publish_due(self) -> int:
-        """Vaqti kelgan navbatdagi postlarni kanalga chiqaradi."""
-        due = schedule.pop_due()
-        for item in due:
-            try:
-                self.publish(item["parts"], _key(item["admin_chat"], item["admin_mid"]))
-                self._mark(item["admin_chat"], item["admin_mid"], DONE_KEYBOARD)
-            except Exception as e:
-                log.exception("Navbatdagi post chiqmadi")
-                self.tg.call("sendMessage", chat_id=self.admin,
-                             text=f"⚠️ Navbatdagi post chiqmadi: {str(e)[:300]}\n\n{item.get('preview', '')[:200]}")
-        return len(due)
 
     # --- update'larni qayta ishlash ---
     def handle(self, update: dict) -> None:
@@ -209,30 +232,17 @@ class Bot:
         action = cq.get("data") or ""
         note = None
 
-        key = _key(chat_id, mid)
-        immediate = action in ("now", "ok") or (action == "q" and not config.publish_times())
-        queued = schedule.find(chat_id, mid) if action in ("now", "ok", "q") else None
-
-        # Bot bir necha daqiqada bir uyg'onadi: tugma ikki marta bosilsa, post ikki marta chiqmasin.
-        if action in ("now", "ok", "q") and history.published(key):
+        if action in ("now", "ok", "q"):  # "ok" va "q": eski qoralamalardagi tugmalar
+            key = _key(chat_id, mid)
+            with self._publish_lock:
+                if history.published(key):
+                    note = "Bu post allaqachon kanalga joylangan"
+                else:
+                    self.publish(self._parts(msg), key)
+                    note = "Kanalga joylandi ✅"
             self._mark(chat_id, mid, DONE_KEYBOARD)
-            note = "Bu post allaqachon kanalga joylangan"
-        elif action == "q" and queued:
-            note = f"Bu post allaqachon navbatda: {schedule.fmt(queued['due'])}"
-        elif immediate:
-            if queued:
-                schedule.remove(queued["id"])
-            self.publish(self._parts(msg), key)
-            self._mark(chat_id, mid, DONE_KEYBOARD)
-            note = "Kanalga joylandi ✅"
-        elif action == "q":
-            parts = self._parts(msg)
-            item = schedule.add(parts, chat_id, mid, _preview(parts))
-            when = schedule.fmt(item["due"])
-            self._mark(chat_id, mid, _queued_keyboard(item))
-            note = f"Navbatga qo'shildi: {when}"
         elif action.startswith(("pub:", "del:")):
-            note = self._queue_action(action, chat_id, mid)
+            note = "Navbat endi yo'q: postlar kanalga avtomatik chiqadi"
         elif action == "redo":
             self._redo(msg, chat_id, mid)
             note = "Yangi variant tayyor"
@@ -243,37 +253,6 @@ class Bot:
             self.tg.call("answerCallbackQuery", callback_query_id=cq["id"], text=note)
         except TelegramError:
             pass  # 15 daqiqadan eski tugma bosishlariga javob berib bo'lmaydi, bu normal
-
-    def _queue_action(self, action: str, chat_id, mid) -> str:
-        kind, item_id = action.split(":", 1)
-        item = schedule.remove(item_id)
-        if not item:
-            note = "Bu post navbatda yo'q (allaqachon chiqqan yoki bekor qilingan)"
-        elif kind == "pub":
-            self.publish(item["parts"], _key(item["admin_chat"], item["admin_mid"]))
-            self._mark(item["admin_chat"], item["admin_mid"], DONE_KEYBOARD)
-            note = "Kanalga joylandi ✅"
-        else:
-            self._mark(item["admin_chat"], item["admin_mid"], DRAFT_KEYBOARD)
-            note = "Navbatdan olindi"
-        if item and mid != item["admin_mid"]:  # /navbat ro'yxatidan bosilgan bo'lsa, ro'yxatni yangilaymiz
-            text, kb = self._queue_view()
-            try:
-                self.tg.edit_html(chat_id, mid, text, reply_markup=kb)
-            except TelegramError:
-                pass
-        return note
-
-    def _queue_view(self) -> tuple[str, dict | None]:
-        items = schedule.load()
-        if not items:
-            return "📭 Navbat bo'sh.", None
-        lines, rows = ["<b>⏰ Navbatdagi postlar:</b>", ""], []
-        for n, item in enumerate(items, 1):
-            lines.append(f"{n}) <b>{schedule.fmt(item['due'])}</b>: {html.escape(_clip(item.get('preview', ''), 70))}")
-            rows.append([{"text": f"⚡ {n}: hozir", "callback_data": f"pub:{item['id']}"},
-                         {"text": f"🗑 {n}: bekor", "callback_data": f"del:{item['id']}"}])
-        return "\n".join(lines), {"inline_keyboard": rows}
 
     def _delete_draft(self, msg: dict, chat_id, mid) -> None:
         rep = msg.get("reply_to_message") or {}
@@ -297,7 +276,7 @@ class Bot:
         if not has_photo and no_image:
             self.tg.edit_html(chat_id, mid, new["text"], reply_markup=DRAFT_KEYBOARD)
         else:
-            self._send_post(new)
+            self._deliver_post(new, self.admin, DRAFT_KEYBOARD)
             self._delete_draft(msg, chat_id, mid)
 
     def _on_message(self, msg: dict) -> None:
@@ -311,11 +290,13 @@ class Bot:
 
         if cmd in ("/start", "/help", "/yordam"):
             self.tg.send_html(self.admin, HELP)
+        elif cmd in ("/holat", "/check"):
+            check.run()  # natijani adminga o'zi yuboradi
         elif cmd == "/reja":
             self.tg.send_html(self.admin, writer.content_plan(recent=history.recent(), client=self.ai))
         elif cmd == "/navbat":
-            view, kb = self._queue_view()
-            self.tg.send_html(self.admin, view, reply_markup=kb)
+            self.tg.send_html(self.admin, "Navbat endi yo'q: kanalga kuniga 4 ta post avtomatik chiqadi. "
+                                          "Qo'lda post uchun mavzu yozing yoki /post, /test.")
         elif cmd == "/test":
             self.send_quiz(arg or None)
         elif cmd == "/youtube":
@@ -343,7 +324,7 @@ class Bot:
             self.send_quiz(f"{topic or 'shu mavzu'}. Qo'shimcha talab: {instruction}")
             return
         new = writer.rewrite(reply.get("text") or reply.get("caption") or "", instruction=instruction, client=self.ai)
-        self._send_post(new)
+        self._deliver_post(new, self.admin, DRAFT_KEYBOARD)
 
     def _send_instagram(self, topic: str | None) -> None:
         post = writer.instagram_post(topic, client=self.ai)
@@ -363,6 +344,15 @@ def _key(chat_id, mid) -> str:
     return f"{chat_id}:{mid}"
 
 
+def _quiz_details(quiz: dict) -> dict:
+    """Izohlarga javob berish uchun test haqidagi ma'lumot (savol, variantlar, to'g'ri javob, yechim)."""
+    opts = quiz.get("poll_options") or []
+    correct = int(quiz.get("correct", 0))
+    return {"turi": "test", "savol": quiz.get("question", ""),
+            "variantlar": {"ABCD"[i]: o for i, o in enumerate(opts[:4])},
+            "togri_javob": "ABCD"[correct] if 0 <= correct <= 3 else "?", "yechim": quiz.get("explanation", "")}
+
+
 def _photo_part(m: dict) -> dict:
     return {"type": "photo", "file_id": m["photo"][-1]["file_id"], "caption": m.get("caption"),
             "caption_entities": m.get("caption_entities")}
@@ -378,14 +368,6 @@ def _preview(parts: list[dict]) -> str:
         elif p["type"] == "poll":
             bits.append(p.get("explanation") or " / ".join(p["options"]))
     return " | ".join(" ".join(b.split()) for b in bits)
-
-
-def _queued_keyboard(item: dict) -> dict:
-    return {"inline_keyboard": [
-        [{"text": f"⏰ {schedule.fmt(item['due'])} da chiqadi", "callback_data": "noop"}],
-        [{"text": "⚡ Hozir joylash", "callback_data": f"pub:{item['id']}"},
-         {"text": "🗑 Navbatdan olish", "callback_data": f"del:{item['id']}"}],
-    ]}
 
 
 def make_bot() -> Bot:
