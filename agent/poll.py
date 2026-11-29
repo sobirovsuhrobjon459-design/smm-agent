@@ -1,4 +1,4 @@
-"""Har ~15 daqiqada ishga tushadi: tugma bosishlar va xabarlarni qayta ishlaydi.
+"""Har ~5 daqiqada ishga tushadi: tugma bosishlar va xabarlarni qayta ishlaydi, navbatdagi postlarni chiqaradi.
 
 Server kerak emas: Telegram yangi xabarlarni 24 soatgacha saqlaydi, biz ularni olib,
 qayta ishlab, "o'qildi" deb belgilaymiz.
@@ -7,6 +7,13 @@ import logging
 
 from .bot import make_bot
 from .telegram_api import TelegramError
+
+
+def _warn(bot, text: str) -> None:
+    try:
+        bot.tg.call("sendMessage", chat_id=bot.admin, text=text)
+    except TelegramError:
+        pass
 
 
 def run(bot) -> int:
@@ -18,10 +25,14 @@ def run(bot) -> int:
             bot.handle(upd)
         except Exception as e:  # bitta xato butun navbatni to'xtatmasin
             logging.exception("Update %s qayta ishlanmadi", upd.get("update_id"))
-            try:
-                bot.tg.call("sendMessage", chat_id=bot.admin, text=f"⚠️ Xatolik: {str(e)[:300]}")
-            except TelegramError:
-                pass
+            _warn(bot, f"⚠️ Xatolik: {str(e)[:300]}")
+    try:
+        published = bot.publish_due()
+        if published:
+            logging.info("Navbatdan %d ta post chiqdi", published)
+    except Exception as e:
+        logging.exception("Navbatni qayta ishlashda xato")
+        _warn(bot, f"⚠️ Navbat xatosi: {str(e)[:300]}")
     return len(updates)
 
 

@@ -1,4 +1,6 @@
-"""Claude bilan post yozish."""
+"""Claude bilan kontent yozish: postlar, testlar, rejalar, YouTube, reklama va Instagram matnlari."""
+import json
+
 import anthropic
 
 from . import config
@@ -11,27 +13,103 @@ Javob formati:
 - Matnda <, > yoki & belgisi kerak bo'lsa, &lt; &gt; &amp; deb yozing.
 - Post 1500 belgidan oshmasin."""
 
+MATH_RULES = """\
+Rasm uchun matematik yozuv (rasmdagi matnlarga tegishli):
+- Formulalarni $...$ ichida LaTeX bilan yozing: \\frac{a}{b}, \\sqrt{x}, x^{2}, \\log_{2} x, \\sin x, \\pi, \\leq, \\geq, \\neq, \\cdot, \\pm, \\infty, ^{\\circ}.
+- Faqat shu kabi oddiy buyruqlar: \\text, \\dfrac, \\begin, \\displaystyle ishlatmang.
+- $ dan tashqaridagi matn oddiy o'zbekcha matn; HTML teg yozmang."""
 
-def _system() -> str:
+IMAGE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "kind": {"type": "string", "enum": ["none", "formula", "graph"]},
+        "title": {"type": "string"},
+        "lines": {"type": "array", "items": {"type": "string"}},
+        "functions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"expr": {"type": "string"}, "label": {"type": "string"}},
+                "required": ["expr", "label"],
+                "additionalProperties": False,
+            },
+        },
+        "x_min": {"type": "number"},
+        "x_max": {"type": "number"},
+    },
+    "required": ["kind", "title", "lines", "functions", "x_min", "x_max"],
+    "additionalProperties": False,
+}
+
+POST_SCHEMA = {
+    "type": "object",
+    "properties": {"text": {"type": "string"}, "image": IMAGE_SCHEMA},
+    "required": ["text", "image"],
+    "additionalProperties": False,
+}
+
+QUIZ_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "topic": {"type": "string"},
+        "hashtag": {"type": "string"},
+        "question": {"type": "string"},
+        "options": {"type": "array", "items": {"type": "string"}},
+        "poll_options": {"type": "array", "items": {"type": "string"}},
+        "correct": {"type": "integer"},
+        "explanation": {"type": "string"},
+    },
+    "required": ["topic", "hashtag", "question", "options", "poll_options", "correct", "explanation"],
+    "additionalProperties": False,
+}
+
+VERIFY_SCHEMA = {
+    "type": "object",
+    "properties": {"working": {"type": "string"}, "answer": {"type": "integer"}},
+    "required": ["working", "answer"],
+    "additionalProperties": False,
+}
+
+IMAGE_RULES = """\
+Rasm (image maydoni):
+- Formula yoki grafik postni haqiqatan boyitsa, rasm qo'shing (taxminan har 3-postda bir marta), aks holda kind="none".
+- kind="formula": title (qisqa sarlavha) va lines (2–6 ta formula qatori, har biri $...$ ichida).
+- kind="graph": title va functions (1–3 ta): expr: x ga bog'liq ifoda Python uslubida (x**2 - 4*x + 3, sin(x),
+  sqrt(x), log(x), abs(x), exp(x)), label: $y=...$ ko'rinishida; x_min va x_max: ko'rsatiladigan oraliq.
+- Ishlatilmagan maydonlarni bo'sh qoldiring: lines=[], functions=[], x_min=-5, x_max=5.
+- Rasm bo'lsa, post matni 900 belgidan oshmasin (u rasm ostida izoh bo'lib chiqadi)."""
+
+# Server tomonida "zaxira model" (refusal bo'lsa boshqa model davom ettiradi) qo'llab-quvvatlanadigan modellar.
+_FALLBACK_MODELS = {"claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-fable-5-2"}
+
+
+def _brand_system(extra: str) -> str:
     return (
         "Siz shaxsiy brend uchun Telegram kanal yurituvchi SMM mutaxassissiz. "
         "Postlarni muallifning o'zi yozgandek, uning ovozi va uslubida yozasiz.\n\n"
-        "<brend>\n" + config.brand() + "\n</brend>\n\n" + FORMAT_RULES
+        "<brend>\n" + config.brand() + "\n</brend>\n\n" + extra
     )
 
 
-def _ask(prompt: str, max_tokens: int = 1500, client=None) -> str:
+def _call(prompt: str, system: str, schema: dict | None = None, client=None, max_tokens: int = 16000):
     client = client or anthropic.Anthropic()
-    msg = client.messages.create(
-        model=config.model(),
-        max_tokens=max_tokens,
-        system=_system(),
-        messages=[{"role": "user", "content": prompt}],
-    )
+    model = config.model()
+    kw = dict(model=model, max_tokens=max_tokens, system=system,
+              messages=[{"role": "user", "content": prompt}])
+    if schema:
+        kw["output_config"] = {"format": {"type": "json_schema", "schema": schema}}
+    if model in _FALLBACK_MODELS:
+        msg = client.beta.messages.create(betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kw)
+    else:
+        msg = client.messages.create(**kw)
+    if getattr(msg, "stop_reason", None) == "refusal":
+        raise RuntimeError("Claude bu so'rovni rad etdi, boshqa mavzu bilan urinib ko'ring")
+    if getattr(msg, "stop_reason", None) == "max_tokens":
+        raise RuntimeError("Claude javobi uzilib qoldi (max_tokens)")
     text = "".join(block.text for block in msg.content if block.type == "text").strip()
     if not text:
         raise RuntimeError("Claude bo'sh javob qaytardi")
-    return text
+    return json.loads(text) if schema else text
 
 
 def _recent_block(recent: list[str]) -> str:
@@ -41,27 +119,106 @@ def _recent_block(recent: list[str]) -> str:
     return f"\n\nYaqinda chiqqan postlar (mavzu va boshlanishini takrorlamang):\n{lines}"
 
 
-def write_post(topic: str | None = None, recent: list[str] | None = None, client=None) -> str:
+def _post_system() -> str:
+    return _brand_system(FORMAT_RULES + "\n\n" + IMAGE_RULES + "\n\n" + MATH_RULES)
+
+
+# --- Telegram postlari -------------------------------------------------------------------------
+
+def write_post(topic: str | None = None, recent: list[str] | None = None, client=None) -> dict:
+    """{"text": Telegram HTML, "image": {...}} qaytaradi."""
     if topic:
         prompt = f"Shu mavzuda bitta Telegram post yozing: {topic}"
     else:
         prompt = ("Brend faylidagi mavzulardan birini tanlab, bitta Telegram post yozing. "
                   "Foydali, o'qishli va oxirida auditoriyani faollikka (izoh, fikr, ulashish) undaydigan bo'lsin.")
-    return _ask(prompt + _recent_block(recent or []), client=client)
+    return _call(prompt + _recent_block(recent or []), _post_system(), POST_SCHEMA, client)
 
 
-def rewrite(draft: str, instruction: str | None = None, client=None) -> str:
+def rewrite(draft: str, instruction: str | None = None, client=None) -> dict:
     if instruction:
         prompt = f"Mana qoralama post:\n\n{draft}\n\nUni shu ko'rsatma bo'yicha qayta yozing: {instruction}"
     else:
         prompt = (f"Mana qoralama post:\n\n{draft}\n\nShu mavzuda butunlay boshqacha yondashuv, "
                   "boshqa boshlanish va boshqa tuzilish bilan yangi variant yozing.")
-    return _ask(prompt, client=client)
+    return _call(prompt, _post_system(), POST_SCHEMA, client)
 
 
 def content_plan(recent: list[str] | None = None, client=None) -> str:
     prompt = ("Kanal uchun keyingi 7 kunlik kontent reja tuzing. Har kun uchun: kun, mavzu, "
-              "post turi (maslahat, shaxsiy hikoya, savol-javob, so'rovnoma, xato va saboq va h.k.) "
+              "post turi (test savoli, masala yechimi, formula kartasi, grafik, xato va saboq, maslahat va h.k.) "
               "va bir qatorli g'oya. Turlarni aralashtiring. Bu post emas, reja: oxirida qisqa izoh "
               "yozishingiz mumkin, lekin 1500 belgidan oshirmang.")
-    return _ask(prompt + _recent_block(recent or []), max_tokens=2000, client=client)
+    return _call(prompt + _recent_block(recent or []), _brand_system(FORMAT_RULES), client=client)
+
+
+# --- Test (quiz) -------------------------------------------------------------------------------
+
+QUIZ_RULES = """\
+Siz abituriyentlar uchun test savollari tuzasiz. Maydonlar:
+- question: masala sharti (rasmga chiqadi), formulalar $...$ ichida. 350 belgidan oshmasin.
+- options: 4 ta variant rasm uchun ($...$ LaTeX), faqat qiymatning o'zi, "A)" belgisisiz.
+- poll_options: xuddi shu 4 variant shu tartibda, Telegram so'rovnomasi uchun unicode belgilar bilan
+  (x², √, π, ≤, ·, (a+b)/(c−d)), har biri 90 belgigacha, LaTeX va "A)" belgisisiz.
+- correct: to'g'ri variant indeksi (0–3). To'g'ri javob o'rnini har safar tasodifiy tanlang.
+- explanation: qisqa yechim unicode belgilarda, 190 belgigacha (javob belgilangandan keyin ko'rinadi).
+- topic: mavzu nomi (1–3 so'z, masalan "Logarifm"). hashtag: bitta lotin so'z, # siz (masalan logarifm).
+Avval masalani o'zingiz oxirigacha yeching va javobni tekshiring. Noto'g'ri variantlar abituriyentlar
+ko'p yo'l qo'yadigan xatolardan kelib chiqsin. Faqat bitta variant to'g'ri bo'lishi shart."""
+
+
+def write_quiz(topic: str | None = None, recent: list[str] | None = None, client=None) -> dict:
+    if topic:
+        prompt = f"Shu mavzuda bitta test savoli tuzing: {topic}"
+    else:
+        prompt = "Brend faylidagi mavzulardan birini tanlab, abituriyentlar test uslubida bitta savol tuzing."
+    return _call(prompt + _recent_block(recent or []), _brand_system(QUIZ_RULES + "\n\n" + MATH_RULES),
+                 QUIZ_SCHEMA, client)
+
+
+def verify_quiz(quiz: dict, client=None) -> int:
+    """Testni mustaqil yechib, to'g'ri deb topgan variant indeksini qaytaradi."""
+    opts = "\n".join(f"{'ABCD'[i]}) {o}" for i, o in enumerate(quiz["options"]))
+    prompt = (f"Masala:\n{quiz['question']}\n\nVariantlar:\n{opts}\n\n"
+              "Masalani mustaqil, bosqichma-bosqich yeching (working maydoniga qisqa yozing). "
+              "answer: to'g'ri variant indeksi (A=0, B=1, C=2, D=3).")
+    system = "Siz tajribali matematika o'qituvchisisiz. Hisob-kitoblarni diqqat bilan tekshirasiz."
+    return int(_call(prompt, system, VERIFY_SCHEMA, client)["answer"])
+
+
+# --- Boshqa platformalar -----------------------------------------------------------------------
+
+PLAIN_RULES = """\
+Javob Telegram'da ko'rsatiladi: faqat <b>, <i>, <code> teglaridan foydalaning, Markdown ishlatmang.
+<, > va & belgilarini &lt; &gt; &amp; deb yozing. Javob 3500 belgidan oshmasin."""
+
+
+def youtube_script(topic: str, client=None) -> str:
+    prompt = (f"Mavzu: {topic}\n\nYouTube Shorts (45–60 soniya) uchun tayyorlang:\n"
+              "1) 3 ta sarlavha varianti (60 belgigacha);\n"
+              "2) ssenariy: birinchi 3 soniyadagi ilmoq (hook), asosiy qism kadrlar bo'yicha "
+              "(ekrandagi yozuv + aytiladigan gap), yakunda kanalga chaqiriq;\n"
+              "3) tavsif (2–3 gap) va 10–15 ta teg (vergul bilan).")
+    return _call(prompt, _brand_system(PLAIN_RULES), client=client)
+
+
+def ad_texts(goal: str, client=None) -> str:
+    prompt = (f"Reklama maqsadi: {goal}\n\nTelegram Ads va Instagram target uchun tayyorlang:\n"
+              "1) 3 ta qisqa reklama matni (Telegram Ads uchun 160 belgigacha);\n"
+              "2) 2 ta Instagram reklama matni (sarlavha + matn + tugma yozuvi);\n"
+              "3) auditoriya taklifi: yosh, qiziqishlar, hudud, qaysi vaqtda ko'rsatish;\n"
+              "4) natijani qanday o'lchash (qaysi ko'rsatkichlarga qarash).\n"
+              "Yolg'on va'da bermang (masalan \"100% kafolat\").")
+    return _call(prompt, _brand_system(PLAIN_RULES), client=client)
+
+
+INSTAGRAM_RULES = """\
+Instagram uchun post tayyorlaysiz. text: Instagram izohi (caption): oddiy matn, HTML va Markdown yo'q,
+1–3 ta qisqa abzats, oxirida harakatga chaqiriq va 8–12 ta hashtag (#matematika #abituriyent kabi).
+Rasm shart: kind="formula" yoki "graph" (kind="none" bo'lmasin)."""
+
+
+def instagram_post(topic: str | None = None, client=None) -> dict:
+    prompt = f"Mavzu: {topic}" if topic else "Brend faylidagi mavzulardan birini tanlang."
+    return _call(prompt, _brand_system(INSTAGRAM_RULES + "\n\n" + IMAGE_RULES + "\n\n" + MATH_RULES),
+                 POST_SCHEMA, client)

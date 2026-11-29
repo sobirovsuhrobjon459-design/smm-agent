@@ -2,11 +2,11 @@ name: Bot javoblari
 
 on:
   schedule:
-    - cron: "*/30 * * * *"  # har 30 daqiqada (private repo bepul limitiga sig'adi; GitHub ba'zan biroz kechiktiradi)
+    - cron: "*/5 * * * *"   # har 5 daqiqada (public repoda Actions bepul; GitHub ba'zan biroz kechiktiradi)
   workflow_dispatch:
 
 permissions:
-  contents: write           # post tarixini (data/history.jsonl) saqlash uchun
+  contents: write           # post tarixi va navbatni (data/) saqlash uchun
 
 concurrency:
   group: poll
@@ -29,6 +29,8 @@ jobs:
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
           TELEGRAM_ADMIN_ID: ${{ secrets.TELEGRAM_ADMIN_ID }}
           CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
+          PUBLISH_TIMES: ${{ vars.PUBLISH_TIMES }}
+          CARD_TITLE: ${{ vars.CARD_TITLE }}
       - name: Post tarixini saqlash
         run: |
           git config user.name "smm-agent"
