@@ -31,6 +31,7 @@ jobs:
           CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
           PUBLISH_TIMES: ${{ vars.PUBLISH_TIMES }}
           CARD_TITLE: ${{ vars.CARD_TITLE }}
+          CARD_THEME: ${{ vars.CARD_THEME }}
       - name: Post tarixini saqlash
         run: |
           git config user.name "smm-agent"

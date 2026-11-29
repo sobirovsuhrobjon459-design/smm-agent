@@ -1,32 +1,69 @@
 """Kontent uchun rasmlar: test kartasi, formula kartasi va funksiya grafigi.
 
-Hammasi 1080×1080 px (Instagram uchun ham mos). Formulalar matplotlib mathtext bilan
-chiziladi, shuning uchun LaTeX o'rnatish shart emas.
+Hammasi 1080×1080 px (Instagram uchun ham mos). Bir nechta tayyor uslub (mavzu) bor, ular
+CARD_THEME sozlamasi bilan tanlanadi. Formulalar matplotlib mathtext bilan chiziladi, LaTeX shart emas.
 """
 import io
+import os
 import re
+from pathlib import Path
 
 import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
+from matplotlib import font_manager  # noqa: E402
+from matplotlib.colors import to_rgb  # noqa: E402
 from matplotlib.mathtext import MathTextParser  # noqa: E402
-from matplotlib.patches import Circle, FancyBboxPatch, Rectangle  # noqa: E402
+from matplotlib.patches import Circle, FancyBboxPatch  # noqa: E402
 
-plt.rcParams["mathtext.fontset"] = "dejavusans"
-plt.rcParams["font.family"] = "DejaVu Sans"
+FONT_DIR = Path(__file__).resolve().parent / "fonts"
+for _f in sorted(FONT_DIR.glob("*.ttf")):
+    font_manager.fontManager.addfont(str(_f))
+_HAS_NUNITO = any(f.name == "Nunito" for f in font_manager.fontManager.ttflist)
+_FAMILY = "Nunito" if _HAS_NUNITO else "DejaVu Sans"
+
+plt.rcParams.update({
+    "font.family": _FAMILY,
+    "mathtext.fontset": "custom" if _HAS_NUNITO else "dejavusans",
+    "mathtext.rm": _FAMILY,
+    "mathtext.sf": _FAMILY,
+    "mathtext.it": f"{_FAMILY}:italic",
+    "mathtext.bf": f"{_FAMILY}:weight=800",
+    "mathtext.fallback": "stixsans",  # √, ≤, ∞ kabi belgilar Nunito'da bo'lmasa
+})
 
 W = 1080
-BG = "#F4F7FB"
-NAVY = "#1F3A5F"
-ACCENT = "#F2A541"
-INK = "#1B2430"
-MUTED = "#6B7A90"
-CARD = "#FFFFFF"
-BORDER = "#D5DEEA"
-LINE_COLORS = ["#2F6FDE", "#E0533D", "#1E9E6A", "#8A4FD8"]
 LETTERS = "ABCD"
+REGULAR, SEMI, HEAVY = 400, 600, 800
+
+# Uslublar. bg2 bo'lsa fon gradient bo'ladi; decor: "circle" | "glow" | "grid" | "none";
+# options: "card" (alohida kartalar) yoki "list" (chiziqlar bilan ajratilgan ro'yxat).
+THEMES = {
+    "krem": dict(bg="#F8F5F0", bg2=None, card="#FFFFFF", border="#ECE6DC", ink="#2F3A3D", muted="#A0A7AA",
+                 accent="#5E8B7E", accent_soft="#E4EEE9", decor="circle", decor_color="#EEE8DE",
+                 shadow=False, options="card", lines=["#5E8B7E", "#D9896A", "#7A8FC9", "#B58BC0"]),
+    "oq": dict(bg="#FFFFFF", bg2=None, card="#FFFFFF", border="#E9EBEE", ink="#16181D", muted="#9BA1A9",
+               accent="#16181D", accent_soft="#F2F3F5", decor="none", decor_color=None,
+               shadow=False, options="list", lines=["#16181D", "#E4572E", "#2D7DD2", "#8E8E93"]),
+    "pastel": dict(bg="#EEE9FF", bg2="#FFEDE3", card="#FFFFFF", border="#FFFFFF", ink="#2D2A3E", muted="#9B97B0",
+                   accent="#7B6CF6", accent_soft="#E3DEFF", decor="none", decor_color=None,
+                   shadow=True, options="card", lines=["#7B6CF6", "#F08A6C", "#45B69C", "#E7A93B"]),
+    "tun": dict(bg="#151922", bg2="#1F2636", card="#222A39", border="#2C3546", ink="#ECEFF4", muted="#7D879A",
+                accent="#8FD3C1", accent_soft="#24403B", decor="glow", decor_color="#8FD3C1",
+                shadow=False, options="card", lines=["#8FD3C1", "#F2A98C", "#9DB4FF", "#E5C07B"]),
+    "daftar": dict(bg="#FCFCFA", bg2=None, card="#FFFFFF", border="#D3DEEB", ink="#1F3B70", muted="#8C9BB3",
+                   accent="#2F5BB7", accent_soft="#E6EEFA", decor="grid", decor_color="#E4ECF5",
+                   shadow=False, options="card", lines=["#2F5BB7", "#D9534F", "#2E9C6A", "#9B59B6"]),
+}
+DEFAULT_THEME = "tun"
+
+
+def theme(name: str | None = None) -> dict:
+    name = (name or os.environ.get("CARD_THEME", "") or DEFAULT_THEME).strip().lower()
+    return THEMES.get(name, THEMES[DEFAULT_THEME])
+
 
 _parser = MathTextParser("path")
 _MATH = re.compile(r"\$[^$]+\$")
@@ -91,22 +128,45 @@ def _words(text: str) -> list[str]:
 class _Canvas:
     """1080×1080 px rasm; koordinatalar pikselda, y pastga qarab o'sadi."""
 
-    def __init__(self):
+    def __init__(self, t: dict):
+        self.t = t
         self.fig = plt.figure(figsize=(W / 100, W / 100), dpi=100)
-        self.fig.patch.set_facecolor(BG)
+        self.fig.patch.set_facecolor(t["bg"])
         self.ax = self.fig.add_axes([0, 0, 1, 1])
         self.ax.set_xlim(0, W)
         self.ax.set_ylim(W, 0)
         self.ax.axis("off")
         self.renderer = self.fig.canvas.get_renderer()
+        self._background()
 
-    def size(self, text: str, fontsize: float, weight="normal") -> tuple[float, float]:
-        t = self.ax.text(0, 0, text, fontsize=fontsize, fontweight=weight)
-        bb = t.get_window_extent(self.renderer)
-        t.remove()
+    def _background(self):
+        t = self.t
+        if t["bg2"]:  # yumshoq diagonal gradient
+            a, b = np.array(to_rgb(t["bg"])), np.array(to_rgb(t["bg2"]))
+            g = np.linspace(0, 1, 256)
+            k = (g[None, :] + g[:, None]) / 2
+            img = a[None, None, :] * (1 - k[..., None]) + b[None, None, :] * k[..., None]
+            self.ax.imshow(img, extent=[0, W, W, 0], zorder=0, interpolation="bicubic")
+            self.ax.set_xlim(0, W)
+            self.ax.set_ylim(W, 0)
+        if t["decor"] == "circle":
+            self.ax.add_patch(Circle((W - 60, 40), 230, facecolor=t["decor_color"], edgecolor="none", zorder=0))
+        elif t["decor"] == "glow":
+            for r, al in ((420, 0.04), (300, 0.05), (190, 0.06)):
+                self.ax.add_patch(Circle((W - 40, 20), r, facecolor=t["decor_color"], alpha=al,
+                                         edgecolor="none", zorder=0))
+        elif t["decor"] == "grid":
+            for v in range(0, W + 1, 36):
+                self.ax.plot([v, v], [0, W], color=t["decor_color"], linewidth=1, zorder=0)
+                self.ax.plot([0, W], [v, v], color=t["decor_color"], linewidth=1, zorder=0)
+
+    def size(self, text: str, fontsize: float, weight=REGULAR) -> tuple[float, float]:
+        tx = self.ax.text(0, 0, text, fontsize=fontsize, fontweight=weight)
+        bb = tx.get_window_extent(self.renderer)
+        tx.remove()
         return bb.width, bb.height
 
-    def wrap(self, text: str, fontsize: float, max_w: float, weight="normal") -> list[str]:
+    def wrap(self, text: str, fontsize: float, max_w: float, weight=REGULAR) -> list[str]:
         lines = []
         for para in text.split("\n"):
             cur = ""
@@ -120,94 +180,116 @@ class _Canvas:
             lines.append(cur)
         return lines
 
-    def block_height(self, lines, fontsize, weight="normal") -> float:
-        base = fontsize * 1.39 * 1.45
-        return sum(max(base, self.size(ln, fontsize, weight)[1] + fontsize * 0.6) if ln else base * 0.6
-                   for ln in lines)
+    def _line_h(self, ln, fontsize, weight) -> float:
+        base = fontsize * 1.39 * 1.5
+        if not ln:
+            return base * 0.6
+        return max(base, self.size(ln, fontsize, weight)[1] + fontsize * 0.7)
 
-    def draw_lines(self, x, y, lines, fontsize, color=INK, weight="normal", ha="left") -> float:
-        base = fontsize * 1.39 * 1.45
+    def block_height(self, lines, fontsize, weight=REGULAR) -> float:
+        return sum(self._line_h(ln, fontsize, weight) for ln in lines)
+
+    def draw_lines(self, x, y, lines, fontsize, color=None, weight=REGULAR, ha="left") -> float:
         for ln in lines:
-            if not ln:
-                y += base * 0.6
-                continue
-            h = max(base, self.size(ln, fontsize, weight)[1] + fontsize * 0.6)
-            self.ax.text(x, y + h / 2, ln, fontsize=fontsize, color=color, fontweight=weight, ha=ha, va="center")
+            h = self._line_h(ln, fontsize, weight)
+            if ln:
+                self.ax.text(x, y + h / 2, ln, fontsize=fontsize, color=color or self.t["ink"], fontweight=weight,
+                             ha=ha, va="center", zorder=3)
             y += h
         return y
 
-    def box(self, x, y, w, h, face=CARD, edge=BORDER, radius=22, lw=2):
+    def box(self, x, y, w, h, face=None, edge=None, radius=30, lw=1.6, shadow=None):
+        t = self.t
+        if shadow if shadow is not None else t["shadow"]:
+            for grow, al in ((10, 0.025), (6, 0.035), (3, 0.045)):  # yumshoq soya
+                self.ax.add_patch(FancyBboxPatch((x - grow / 2, y + 10 - grow / 2), w + grow, h + grow,
+                                                 boxstyle=f"round,pad=0,rounding_size={radius + grow / 2}",
+                                                 facecolor="#3A2F6B", alpha=al, edgecolor="none", zorder=1))
         self.ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle=f"round,pad=0,rounding_size={radius}",
-                                         facecolor=face, edgecolor=edge, linewidth=lw))
+                                         facecolor=face or t["card"], edgecolor=edge or t["border"],
+                                         linewidth=lw, zorder=1))
 
     def header(self, brand: str, handle: str, badge: str | None = None):
-        self.ax.add_patch(Rectangle((0, 0), W, 120, facecolor=NAVY, edgecolor="none"))
-        self.ax.text(70, 60, brand, fontsize=30, color="white", fontweight="bold", va="center")
+        t = self.t
+        if brand:
+            self.ax.text(80, 92, brand, fontsize=23, color=t["ink"], fontweight=HEAVY, va="center", zorder=3)
         if handle:
-            self.ax.text(W - 70, 60, handle, fontsize=20, color=ACCENT, va="center", ha="right")
+            self.ax.text(W - 80, 92, handle, fontsize=17, color=t["accent"], fontweight=SEMI,
+                         va="center", ha="right", zorder=3)
         if badge:
-            bw, _ = self.size(badge, 17, "bold")
-            self.box(70, 150, bw + 44, 50, face=ACCENT, edge="none", radius=25, lw=0)
-            self.ax.text(92, 175, badge, fontsize=17, color=NAVY, fontweight="bold", va="center")
+            bw, _ = self.size(badge, 15, SEMI)
+            self.box(80, 140, bw + 40, 44, face=t["accent_soft"], edge="none", radius=22, lw=0, shadow=False)
+            self.ax.text(100, 162, badge, fontsize=15, color=t["accent"], fontweight=SEMI, va="center", zorder=3)
 
     def footer(self, text: str):
-        self.ax.text(W / 2, W - 48, text, fontsize=17, color=MUTED, ha="center", va="center")
+        self.ax.text(W / 2, W - 56, text, fontsize=15, color=self.t["muted"], ha="center", va="center", zorder=3)
 
     def png(self) -> bytes:
         buf = io.BytesIO()
-        self.fig.savefig(buf, format="png", dpi=100, facecolor=BG)
+        self.fig.savefig(buf, format="png", dpi=100, facecolor=self.t["bg"])
         plt.close(self.fig)
         return buf.getvalue()
 
 
 # --- test kartasi ------------------------------------------------------------------------------
 
-def quiz_card(question: str, options: list[str], topic: str = "", brand: str = "", handle: str = "") -> bytes:
+def quiz_card(question: str, options: list[str], topic: str = "", brand: str = "", handle: str = "",
+              theme_name: str | None = None) -> bytes:
     if len(options) != 4:
         raise RenderError("Testda 4 ta variant bo'lishi kerak")
-    c = _Canvas()
+    t = theme(theme_name)
+    as_list = t["options"] == "list"
+    c = _Canvas(t)
     try:
-        c.header(brand, handle, f"TEST · {topic}".upper() if topic else "TEST")
+        c.header(brand, handle, f"Test · {topic}" if topic else "Test")
         q = safe_text(question)
         opts = [safe_text(o) for o in options]
-        top, bottom, x0, width = 235, W - 95, 70, W - 140
+        top, bottom, x0, width = 250, W - 110, 80, W - 160
 
-        for fs in (30, 28, 26, 24, 22, 20, 18, 16):
-            q_lines = c.wrap(q, fs, width - 60)
-            q_h = c.block_height(q_lines, fs) + 50
-            ofs = fs * 0.95
-            half = (width - 30) / 2 - 100
-            grid = all(c.size(o, ofs)[0] <= half for o in opts)
-            col_w = (width - 30) / 2 if grid else width
-            o_lines = [c.wrap(o, ofs, col_w - 110) for o in opts]
-            o_hs = [max(c.block_height(ls, ofs) + 36, 84) for ls in o_lines]
+        for fs in (36, 33, 30, 28, 26, 24, 22, 20, 18):
+            q_lines = c.wrap(q, fs, width)
+            q_h = c.block_height(q_lines, fs)
+            ofs = fs * 0.88
+            half = (width - 24) / 2 - 110
+            grid = not as_list and all(c.size(o, ofs)[0] <= half for o in opts)
+            col_w = (width - 24) / 2 if grid else width
+            o_lines = [c.wrap(o, ofs, col_w - 120) for o in opts]
+            min_h = 84 if as_list else 96
+            o_hs = [max(c.block_height(ls, ofs) + (24 if as_list else 40), min_h) for ls in o_lines]
             rows = [max(o_hs[0], o_hs[1]), max(o_hs[2], o_hs[3])] if grid else o_hs
-            total = q_h + 30 + sum(rows) + 20 * (len(rows) - 1)
+            gap, row_gap = 48, (0 if as_list else 22)
+            total = q_h + gap + sum(rows) + row_gap * (len(rows) - 1)
             if top + total <= bottom:
                 break
-        top += max(0, (bottom - top - total) * 0.4)  # qisqa savol tepaga yopishib qolmasin
+        top += max(0, (bottom - top - total) * 0.45)  # kontentni vertikal markazga yaqinlashtiramiz
 
-        # savol
-        c.box(x0, top, width, q_h)
-        c.draw_lines(x0 + 30, top + 25, q_lines, fs)
+        c.draw_lines(x0, top, q_lines, fs)
 
-        # variantlar
-        y = top + q_h + 30
-        for i, (ls, oh) in enumerate(zip(o_lines, o_hs)):
+        y = top + q_h + gap
+        for i, ls in enumerate(o_lines):
             if grid:
                 row = i // 2
-                bx = x0 + (i % 2) * (col_w + 30)
-                by = y + sum(rows[:row]) + 20 * row
+                bx = x0 + (i % 2) * (col_w + 24)
+                by = y + sum(rows[:row]) + row_gap * row
                 bh = rows[row]
             else:
-                bx, by, bh = x0, y + sum(rows[:i]) + 20 * i, rows[i]
-            c.box(bx, by, col_w, bh)
-            c.ax.add_patch(Circle((bx + 46, by + bh / 2), 25, facecolor=NAVY, edgecolor="none"))
-            c.ax.text(bx + 46, by + bh / 2, LETTERS[i], fontsize=18, color="white", fontweight="bold",
-                      ha="center", va="center")
-            c.draw_lines(bx + 92, by + (bh - c.block_height(ls, ofs)) / 2, ls, ofs)
+                bx, by, bh = x0, y + sum(rows[:i]) + row_gap * i, rows[i]
+            if as_list:  # ingichka ajratuvchi chiziqlar, harf oddiy qalin yozuvda
+                c.ax.plot([bx, bx + col_w], [by, by], color=t["border"], linewidth=1.6, zorder=1)
+                if i == 3:
+                    c.ax.plot([bx, bx + col_w], [by + bh, by + bh], color=t["border"], linewidth=1.6, zorder=1)
+                c.ax.text(bx + 4, by + bh / 2, LETTERS[i], fontsize=ofs * 0.9, color=t["muted"], fontweight=HEAVY,
+                          ha="left", va="center", zorder=3)
+                c.draw_lines(bx + 60, by + (bh - c.block_height(ls, ofs)) / 2, ls, ofs)
+            else:
+                c.box(bx, by, col_w, bh)
+                c.ax.add_patch(Circle((bx + 50, by + bh / 2), 24, facecolor=t["accent_soft"], edgecolor="none",
+                                      zorder=2))
+                c.ax.text(bx + 50, by + bh / 2, LETTERS[i], fontsize=16, color=t["accent"], fontweight=HEAVY,
+                          ha="center", va="center", zorder=3)
+                c.draw_lines(bx + 96, by + (bh - c.block_height(ls, ofs)) / 2, ls, ofs)
 
-        c.footer("Avval o'zingiz yeching, javobni pastdagi so'rovnomada belgilang")
+        c.footer("Javobni pastdagi so'rovnomada belgilang")
         return c.png()
     except Exception:
         plt.close(c.fig)
@@ -216,30 +298,30 @@ def quiz_card(question: str, options: list[str], topic: str = "", brand: str = "
 
 # --- formula kartasi ---------------------------------------------------------------------------
 
-def formula_card(title: str, lines: list[str], brand: str = "", handle: str = "") -> bytes:
+def formula_card(title: str, lines: list[str], brand: str = "", handle: str = "",
+                 theme_name: str | None = None) -> bytes:
     lines = [ln for ln in lines if ln and ln.strip()][:8]
     if not lines:
         raise RenderError("Formula kartasi uchun kamida bitta qator kerak")
-    c = _Canvas()
+    c = _Canvas(theme(theme_name))
     try:
-        c.header(brand, handle, "FORMULA")
-        x0, width, top, bottom = 70, W - 140, 235, W - 95
-        t = safe_text(title)
+        c.header(brand, handle, "Formula")
+        x0, width, top, bottom = 80, W - 160, 250, W - 110
+        t_text = safe_text(title)
         body = [safe_text(ln) for ln in lines]
-        for fs in (34, 31, 28, 25, 22, 19, 16):
-            t_lines = c.wrap(t, fs * 0.85, width - 60, "bold")
-            b_lines = [c.wrap(b, fs, width - 80) for b in body]
-            t_h = c.block_height(t_lines, fs * 0.85, "bold")
-            b_h = sum(c.block_height(b, fs) for b in b_lines) + 18 * (len(b_lines) - 1)
-            if top + t_h + 40 + b_h + 60 <= bottom:
+        for fs in (36, 33, 30, 27, 24, 21, 18):
+            t_lines = c.wrap(t_text, fs * 0.95, width, HEAVY)
+            b_lines = [c.wrap(b, fs, width - 100) for b in body]
+            t_h = c.block_height(t_lines, fs * 0.95, HEAVY)
+            b_h = sum(c.block_height(b, fs) for b in b_lines) + 26 * (len(b_lines) - 1)
+            if top + t_h + 40 + b_h + 80 <= bottom:
                 break
-        top += max(0, (bottom - top - t_h - 40 - b_h - 60) * 0.4)
-        y = c.draw_lines(x0, top, t_lines, fs * 0.85, color=NAVY, weight="bold") + 30
-        card_h = min(b_h + 60, bottom - y)
-        c.box(x0, y, width, card_h)
-        y += 30
+        top += max(0, (bottom - top - t_h - 40 - b_h - 80) * 0.45)
+        y = c.draw_lines(x0, top, t_lines, fs * 0.95, weight=HEAVY) + 40
+        c.box(x0, y, width, min(b_h + 80, bottom - y))
+        y += 40
         for b in b_lines:
-            y = c.draw_lines(W / 2, y, b, fs, ha="center") + 18
+            y = c.draw_lines(W / 2, y, b, fs, ha="center") + 26
         c.footer("Saqlab qo'ying va do'stlaringizga ulashing")
         return c.png()
     except Exception:
@@ -281,7 +363,7 @@ def compile_expr(expr: str):
 
 
 def graph_card(title: str, functions: list[dict], x_min: float = -5, x_max: float = 5,
-               brand: str = "", handle: str = "") -> bytes:
+               brand: str = "", handle: str = "", theme_name: str | None = None) -> bytes:
     if not (np.isfinite(x_min) and np.isfinite(x_max)) or x_max <= x_min:
         x_min, x_max = -5.0, 5.0
     xs = np.linspace(x_min, x_max, 1600)
@@ -303,33 +385,38 @@ def graph_card(title: str, functions: list[dict], x_min: float = -5, x_max: floa
     pad = (hi - lo) * 0.12 or 1
     lo, hi = lo - pad, hi + pad
 
-    c = _Canvas()
+    t = theme(theme_name)
+    c = _Canvas(t)
     try:
-        c.header(brand, handle, "GRAFIK")
-        t_lines = c.wrap(safe_text(title), 26, W - 140, "bold")
-        c.draw_lines(70, 225, t_lines[:2], 26, color=NAVY, weight="bold")
-        c.box(50, 330, W - 100, W - 330 - 85)
-        ax = c.fig.add_axes([0.11, 0.12, 0.83, 0.55])
-        ax.set_facecolor(CARD)
+        c.header(brand, handle, "Grafik")
+        t_lines = c.wrap(safe_text(title), 28, W - 160, HEAVY)
+        c.draw_lines(80, 225, t_lines[:2], 28, weight=HEAVY)
+        c.box(60, 340, W - 120, W - 340 - 100)
+        ax = c.fig.add_axes([0.12, 0.14, 0.81, 0.52])
+        ax.set_facecolor(t["card"])
+        ax.set_zorder(4)
         for i, (fn, y) in enumerate(curves):
             y = y.copy()
             y[(y < lo - (hi - lo)) | (y > hi + (hi - lo))] = np.nan
             jumps = np.abs(np.diff(y)) > (hi - lo) * 0.5
             y[1:][jumps] = np.nan
             label = safe_text(fn.get("label") or fn.get("expr", ""))
-            ax.plot(xs, y, color=LINE_COLORS[i % 4], linewidth=3.2, label=label)
+            ax.plot(xs, y, color=t["lines"][i % 4], linewidth=3.4, label=label, solid_capstyle="round")
         ax.set_xlim(x_min, x_max)
         ax.set_ylim(lo, hi)
-        ax.grid(True, color="#E3E9F2", linewidth=1)
+        ax.grid(True, color=t["border"], linewidth=1.1)
         for side in ("top", "right"):
             ax.spines[side].set_visible(False)
         ax.spines["left"].set_position(("data", 0) if x_min < 0 < x_max else ("axes", 0))
         ax.spines["bottom"].set_position(("data", 0) if lo < 0 < hi else ("axes", 0))
         for side in ("left", "bottom"):
-            ax.spines[side].set_color(INK)
-            ax.spines[side].set_linewidth(1.6)
-        ax.tick_params(labelsize=14, colors=INK)
-        ax.legend(fontsize=17, loc="best", frameon=True, framealpha=0.95)
+            ax.spines[side].set_color(t["muted"])
+            ax.spines[side].set_linewidth(1.4)
+        ax.tick_params(labelsize=13, colors=t["muted"], length=0, pad=6)
+        leg = ax.legend(fontsize=16, loc="best", frameon=True, framealpha=0.95, facecolor=t["card"],
+                        edgecolor=t["border"])
+        for text in leg.get_texts():
+            text.set_color(t["ink"])
         c.footer("Saqlab qo'ying va do'stlaringizga ulashing")
         return c.png()
     except Exception:

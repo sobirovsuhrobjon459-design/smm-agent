@@ -9,7 +9,7 @@ Siz tasdiqlasangiz, post belgilangan vaqtda kanalga chiqadi. Server kerak emas, 
 
 ## Kontent turlari
 - **Matnli post**: brend uslubida, Telegram formatlash bilan.
-- **Rasmli post**: kerak bo'lganda Claude formula kartasi yoki funksiya grafigini chizadi (1080×1080), post esa rasm ostida chiqadi.
+- **Rasmli post**: kerak bo'lganda Claude formula kartasi yoki funksiya grafigini chizadi (1080×1080, Nunito shrifti, to'q yumshoq uslub), post esa rasm ostida chiqadi.
 - **Test**: savol va A–D variantlari chiroyli rasm ko'rinishida, ostida esa Telegram **quiz** so'rovnomasi.
   O'quvchi variantni bosadi va to'g'ri yoki noto'g'ri ekanini darhol ko'radi, qisqa yechim ham chiqadi.
   Har bir testni Claude alohida qayta yechib tekshiradi; javob mos kelmasa, sizga ⚠️ ogohlantirish keladi.
@@ -62,6 +62,7 @@ Ixtiyoriy sozlamalar (*Variables* bo'limida):
 | `POSTS_PER_DAY` | `1` | Kuniga nechta post qoralamasi (0–5) |
 | `QUIZZES_PER_DAY` | `1` | Kuniga nechta test qoralamasi (0–5) |
 | `PUBLISH_TIMES` | `09:00,19:00` | Navbatdagi postlar chiqadigan vaqtlar (Toshkent). `off` bo'lsa, ⏰ ham darhol joylaydi |
+| `CARD_THEME` | `tun` | Rasm uslubi: `tun` (to'q), `krem`, `oq`, `pastel`, `daftar` |
 | `CARD_TITLE` | `brand.md` dagi brend nomi | Rasmlar tepasidagi yozuv |
 | `CLAUDE_MODEL` | `claude-haiku-5-5` | Claude modeli (arzon). Sifatliroq kerak bo'lsa: `claude-sonnet-5-5` |
 

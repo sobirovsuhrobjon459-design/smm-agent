@@ -44,3 +44,16 @@ def test_compile_expr_handles_implicit_multiplication_and_powers():
 def test_graph_without_valid_functions_raises():
     with pytest.raises(images.RenderError):
         images.graph_card("x", [{"expr": "foo(x)", "label": ""}])
+
+
+@pytest.mark.parametrize("name", list(images.THEMES))
+def test_every_theme_renders_all_cards(name):
+    assert images.quiz_card("$x^{2}=4$ bo'lsa, x?", ["$2$", "$-2$", r"$\pm 2$", "0"], "Tenglama",
+                            theme_name=name).startswith(PNG)
+    assert images.formula_card("F", ["$a+b$"], theme_name=name).startswith(PNG)
+    assert images.graph_card("G", [{"expr": "x", "label": "y=x"}], theme_name=name).startswith(PNG)
+
+
+def test_unknown_theme_falls_back_to_default(monkeypatch):
+    monkeypatch.setenv("CARD_THEME", "yoq-bunday")
+    assert images.theme() is images.THEMES[images.DEFAULT_THEME]

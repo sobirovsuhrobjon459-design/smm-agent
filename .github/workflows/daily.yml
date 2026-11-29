@@ -24,4 +24,5 @@ jobs:
           POSTS_PER_DAY: ${{ vars.POSTS_PER_DAY }}
           QUIZZES_PER_DAY: ${{ vars.QUIZZES_PER_DAY }}
           CARD_TITLE: ${{ vars.CARD_TITLE }}
+          CARD_THEME: ${{ vars.CARD_THEME }}
           CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
