@@ -155,7 +155,7 @@ class Bot:
             parts.append({"type": "text", "text": msg["text"], "entities": msg.get("entities")})
         return parts
 
-    def publish(self, parts: list[dict]) -> None:
+    def publish(self, parts: list[dict], key: str | None = None) -> None:
         for part in parts:
             if part["type"] == "text":
                 # Formatlash (qalin, kursiv, havolalar) entities orqali aynan ko'chiriladi.
@@ -172,7 +172,7 @@ class Bot:
                              correct_option_id=part.get("correct") if quiz else None,
                              explanation=part.get("explanation") if quiz else None,
                              explanation_entities=part.get("explanation_entities") if quiz else None)
-        history.add(_preview(parts))
+        history.add(_preview(parts), key)
 
     def _mark(self, chat_id, mid, keyboard) -> None:
         try:
@@ -185,7 +185,7 @@ class Bot:
         due = schedule.pop_due()
         for item in due:
             try:
-                self.publish(item["parts"])
+                self.publish(item["parts"], _key(item["admin_chat"], item["admin_mid"]))
                 self._mark(item["admin_chat"], item["admin_mid"], DONE_KEYBOARD)
             except Exception as e:
                 log.exception("Navbatdagi post chiqmadi")
@@ -209,8 +209,20 @@ class Bot:
         action = cq.get("data") or ""
         note = None
 
-        if action in ("now", "ok") or (action == "q" and not config.publish_times()):
-            self.publish(self._parts(msg))
+        key = _key(chat_id, mid)
+        immediate = action in ("now", "ok") or (action == "q" and not config.publish_times())
+        queued = schedule.find(chat_id, mid) if action in ("now", "ok", "q") else None
+
+        # Bot bir necha daqiqada bir uyg'onadi: tugma ikki marta bosilsa, post ikki marta chiqmasin.
+        if action in ("now", "ok", "q") and history.published(key):
+            self._mark(chat_id, mid, DONE_KEYBOARD)
+            note = "Bu post allaqachon kanalga joylangan"
+        elif action == "q" and queued:
+            note = f"Bu post allaqachon navbatda: {schedule.fmt(queued['due'])}"
+        elif immediate:
+            if queued:
+                schedule.remove(queued["id"])
+            self.publish(self._parts(msg), key)
             self._mark(chat_id, mid, DONE_KEYBOARD)
             note = "Kanalga joylandi ✅"
         elif action == "q":
@@ -238,7 +250,7 @@ class Bot:
         if not item:
             note = "Bu post navbatda yo'q (allaqachon chiqqan yoki bekor qilingan)"
         elif kind == "pub":
-            self.publish(item["parts"])
+            self.publish(item["parts"], _key(item["admin_chat"], item["admin_mid"]))
             self._mark(item["admin_chat"], item["admin_mid"], DONE_KEYBOARD)
             note = "Kanalga joylandi ✅"
         else:
@@ -344,6 +356,11 @@ class Bot:
         photo = self.tg.send_photo(self.admin, png, caption="📸 Instagram uchun rasm (saqlab oling)", html=False)
         self.tg.call("sendMessage", chat_id=self.admin, text=caption[:4096],
                      reply_parameters={"message_id": photo["message_id"]})
+
+
+def _key(chat_id, mid) -> str:
+    """Qoralamaning yagona belgisi: admin chatidagi xabar."""
+    return f"{chat_id}:{mid}"
 
 
 def _photo_part(m: dict) -> dict:

@@ -53,6 +53,11 @@ def add(parts: list[dict], admin_chat: int, admin_mid: int, preview: str, curren
     return item
 
 
+def find(admin_chat, admin_mid) -> dict | None:
+    """Shu qoralama navbatda turgan bo'lsa, uni qaytaradi."""
+    return next((i for i in load() if i["admin_chat"] == admin_chat and i["admin_mid"] == admin_mid), None)
+
+
 def remove(item_id: str) -> dict | None:
     items = load()
     found = next((i for i in items if i["id"] == item_id), None)

@@ -226,6 +226,26 @@ def test_queue_then_publish_when_due():
     assert tg.sent("editMessageReplyMarkup")[-1]["reply_markup"] == botmod.DONE_KEYBOARD
 
 
+def test_double_press_publishes_only_once():
+    b, tg, _ = make(updates=[press("now", msg=quiz_msg()), press("now", msg=quiz_msg())])
+    poll.run(b)
+    assert len(tg.sent("sendPoll", chat_id=CHANNEL)) == 1
+    assert len(tg.sent("sendPhoto", chat_id=CHANNEL)) == 1
+    answers = [p["text"] for p in tg.sent("answerCallbackQuery")]
+    assert answers == ["Kanalga joylandi ✅", "Bu post allaqachon kanalga joylangan"]
+
+
+def test_double_queue_press_queues_once_and_now_takes_it_out():
+    b, tg, _ = make()
+    b.handle(press("q"))
+    b.handle(press("q"))
+    assert len(schedule.load()) == 1
+    b.handle(press("now"))  # eski klaviaturadagi ⚡: navbatdan olib, darhol chiqaradi
+    assert schedule.load() == [] and len(tg.sent("sendMessage", chat_id=CHANNEL)) == 1
+    b.handle(press("now"))
+    assert len(tg.sent("sendMessage", chat_id=CHANNEL)) == 1
+
+
 def test_queue_off_publishes_immediately(monkeypatch):
     monkeypatch.setenv("PUBLISH_TIMES", "off")
     b, tg, _ = make()
