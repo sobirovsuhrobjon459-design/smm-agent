@@ -157,6 +157,10 @@
   .waitcard .head b { font-size: 17px; }
   .count { min-width: 28px; height: 28px; padding: 0 9px; border-radius: 99px; background: var(--accent-soft); color: var(--accent-dark);
     font-weight: 700; font-size: 14px; display: inline-flex; align-items: center; justify-content: center; }
+  .back { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; }
+  .back button { width: 44px; height: 44px; flex: none; border-radius: 14px; border: 1px solid var(--line); background: var(--card);
+    color: var(--ink); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .back .title { margin: 0; }
   .menu a { display: flex; align-items: center; gap: 14px; padding: 14px 4px; color: var(--ink); text-decoration: none; font-weight: 700; min-height: 56px; }
   .menu a + a { border-top: 1px solid var(--line); }
   .menu a small { display: block; font-weight: 400; color: var(--hint); font-size: 14px; }
@@ -589,8 +593,7 @@
     return [
       state.tenant.status === "setup" ? h("div", { class: "banner warn" },
         "Bir marta to'ldiring: agent postlarni va izohlarga javoblarni shu ma'lumot asosida, sizning uslubingizda yozadi.") : null,
-      h("h2", null, "Brend"),
-      h("div", { class: "card" }, body),
+      h("div", { class: "card", style: "margin-top:12px" }, body),
       h("div", { style: "margin-top:16px" }, save)
     ];
   }
@@ -773,6 +776,20 @@
   var VIEWS = { today: viewToday, posts: viewPosts, replies: viewReplies, brand: viewBrand, settings: viewSettings,
     billing: viewBilling, admin: viewAdmin, more: viewMore };
   var NAV_OF = { brand: "more", billing: "more", admin: "more" };
+  var PAGE_TITLE = { brand: "Brend", billing: "Obuna", admin: "Admin" };
+
+  function goBack() { go(NAV_OF[tab] || "today"); }
+
+  function backBar() {
+    return h("div", { class: "back" },
+      h("button", { "aria-label": "Orqaga", onclick: goBack }, icon(["M15 18l-6-6 6-6"])),
+      h("div", { class: "title" }, PAGE_TITLE[tab]));
+  }
+
+  function syncBackButton() {  // Telegram'ning tepadagi "Orqaga" tugmasi
+    if (!tg || !tg.BackButton) return;
+    try { if (NAV_OF[tab] && state && !state.onboarding) tg.BackButton.show(); else tg.BackButton.hide(); } catch (e) { /* eski Telegram */ }
+  }
   var MONTHS = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"];
   var DAYS = ["Yakshanba", "Dushanba", "Seshanba", "Chorshanba", "Payshanba", "Juma", "Shanba"];
   function todayText() {
@@ -786,8 +803,13 @@
     window.scrollTo(0, 0);
   }
 
+  if (tg && tg.BackButton) {
+    try { tg.BackButton.onClick(goBack); } catch (e) { /* eski Telegram */ }
+  }
+
   function render() {
     main.textContent = "";
+    syncBackButton();
     var nav = document.getElementById("tabs");
     if (state.onboarding) {
       nav.hidden = true;
@@ -801,6 +823,7 @@
     document.getElementById("name").textContent = title;
     document.getElementById("sub").textContent = todayText();
     var nodes = VIEWS[tab]();
+    if (NAV_OF[tab]) main.appendChild(backBar());
     (Array.isArray(nodes) ? nodes : [nodes]).forEach(function add(n) {
       if (Array.isArray(n)) n.forEach(add); else if (n) main.appendChild(n);
     });
