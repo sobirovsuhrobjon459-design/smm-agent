@@ -11,7 +11,7 @@ import threading
 import time
 from collections import OrderedDict
 
-from . import schedule, writer
+from . import billing, writer
 from .db import DB, Tenant, local_day
 from .telegram_api import TelegramError
 
@@ -157,7 +157,7 @@ class Commenter:
         photo = _pick_photo(msg.get("photo") or [])
         if not photo and (not re.search(r"\w\w", text) or SHORT_THANKS.match(text)):
             return "skip"
-        cfg = schedule.effective(t.settings)
+        cfg = billing.effective(self.db, t)
         if not cfg["replies"]:
             return "off"
         if not self._allow(t, user.get("id"), cfg["reply_limit"]):

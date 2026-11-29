@@ -7,7 +7,7 @@ import logging
 import threading
 from datetime import datetime, timedelta
 
-from . import config, schedule
+from . import billing, config, schedule
 from .db import DB, Tenant, local_day, now
 
 log = logging.getLogger("smm-agent")
@@ -29,7 +29,7 @@ class Scheduler:
                 self._remind(t, at)
                 if not t.is_active(at):
                     continue
-                cfg = schedule.effective(t.settings)
+                cfg = billing.effective(self.db, t)
                 if not cfg["auto_posts"]:
                     continue
                 day = local_day(at)
@@ -62,11 +62,11 @@ class Scheduler:
         if at < until <= at + REMIND_BEFORE and meta.get("reminded") != stamp:
             days = max(1, (until - at).days + (1 if (until - at).seconds else 0))
             self.bot.notify(t.owner_id, f"⏰ Obunangiz {schedule.fmt_date(until)} kuni tugaydi ({days} kun qoldi). "
-                                        "Postlar to'xtab qolmasligi uchun oldindan yangilang: administratorga yozing.")
+                                        "Postlar to'xtab qolmasligi uchun oldindan yangilang: Panel → Obuna.")
             self.db.merge_json(t.id, "meta", {"reminded": stamp})
         elif until <= at and meta.get("expired") != stamp:
             self.bot.notify(t.owner_id, "⛔ Obuna muddati tugadi: postlar va izohlarga javob to'xtatildi. "
-                                        "Davom ettirish uchun administratorga yozing.")
+                                        "Davom ettirish uchun: Panel → Obuna.")
             self.bot.notify(self.bot.admin, f"⛔ #{t.id} {t.channel_title}: obuna tugadi")
             self.db.merge_json(t.id, "meta", {"expired": stamp})
 

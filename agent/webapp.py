@@ -9,8 +9,8 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qsl
 
-from . import brand as brandmod, schedule
-from .db import DB, Tenant, local_day
+from . import billing, brand as brandmod, config, schedule
+from .db import DB, Order, Plan, Tenant, aware, local_day, now
 
 STATIC = Path(__file__).resolve().parent / "static"
 MAX_AGE = 24 * 3600  # initData shu muddatdan eski bo'lsa, qabul qilinmaydi
@@ -39,16 +39,28 @@ def verify_init_data(init_data: str, token: str, now=time.time) -> dict | None:
     return user if isinstance(user, dict) and user.get("id") else None
 
 
+def _plan_view(p: Plan) -> dict:
+    return {"code": p.code, "name": p.name, "price": p.price, "posts_per_day": p.posts_per_day,
+            "replies_per_day": p.replies_per_day}
+
+
+def _order_view(o: Order) -> dict:
+    return {"ref": o.ref, "plan": o.plan_code, "months": o.months, "amount": o.amount, "status": o.status,
+            "method": o.method, "date": local_day(aware(o.performed_at or o.created_at))}
+
+
 class Panel:
     def __init__(self, bot, db: DB, jobs):
         self.bot = bot
         self.db = db
         self.jobs = jobs  # og'ir ishlar (post yozish) shu oqimda bajariladi
 
-    def summary(self, t: Tenant | None) -> dict:
+    def summary(self, t: Tenant | None, user_id: int | None = None) -> dict:
+        is_admin = user_id is not None and user_id == self.bot.admin
         if not t:
-            return {"onboarding": True, "channel_link": self.bot.channel_link() if self.bot.username else ""}
-        cfg = schedule.effective(t.settings)
+            return {"onboarding": True, "is_admin": is_admin,
+                    "channel_link": self.bot.channel_link() if self.bot.username else ""}
+        cfg = billing.effective(self.db, t)
         db_error = None
         try:
             replies, counts = self.db.replies(t.id, 50), self.db.replies_today(t.id)
@@ -77,11 +89,114 @@ class Panel:
             "db": {"persistent": True, "error": db_error},
             "channel": f"https://t.me/{t.channel_username}" if t.channel_username else "",
             "group_link": self.bot.group_link() if self.bot.username else "",
+            "is_admin": is_admin,
+            "billing": self.billing_info(t),
+        }
+
+    def billing_info(self, t: Tenant) -> dict:
+        lim = billing.limits(self.db, t)
+        return {
+            "plan": lim, "status": t.status, "until": schedule.fmt_date(t.active_until) if t.active_until else None,
+            "plans": [_plan_view(p) for p in self.db.plans(only_active=True)],
+            "months": list(billing.MONTH_OPTIONS),
+            "payme_ready": bool(billing.payme_settings(self.db)["merchant_id"]),
+            "orders": [_order_view(o) for o in self.db.orders(t.id, 5)],
         }
 
     def update_settings(self, t: Tenant, body: dict) -> dict:
-        t = self.db.merge_json(t.id, "settings", schedule.clean(body or {}))
-        return {"settings": schedule.effective(t.settings)}
+        changes = schedule.clean(body or {})
+        lim = billing.limits(self.db, t)
+        if len(changes.get("schedule", [])) > lim["posts_per_day"]:
+            raise ValueError(f"«{lim['name']}» tarifida kuniga {lim['posts_per_day']} tagacha post. "
+                             "Ko'proq kerak bo'lsa, tarifni o'zgartiring (Obuna bo'limi).")
+        t = self.db.merge_json(t.id, "settings", changes)
+        return {"settings": billing.effective(self.db, t)}
+
+    def order(self, t: Tenant, body: dict) -> dict:
+        body = body or {}
+        plan = self.db.plan(str(body.get("plan") or ""))
+        months = body.get("months")
+        if not plan or not plan.active:
+            raise ValueError("Tarif topilmadi")
+        if months not in billing.MONTH_OPTIONS:
+            raise ValueError("Muddat noto'g'ri")
+        if not brandmod.is_complete(t.brand):
+            raise ValueError("Avval brend anketasini to'ldiring")
+        amount = billing.price(plan.price, months)
+        o = self.db.create_order(t.id, plan.code, months, amount)
+        back = f"https://t.me/{self.bot.username}" if self.bot.username else ""
+        return {"order": o.ref, "amount": amount, "url": billing.checkout_url(self.db, o, back)}
+
+    # --- platforma egasi (admin) ---
+    def admin_summary(self) -> dict:
+        month_start = now().astimezone(config.TZ).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        costs = self.db.cost_by_tenant(local_day(month_start))
+        tenants = self.db.tenants()
+        plans = {p.code: p.name for p in self.db.plans()}
+        orders = self.db.orders(limit=50)
+        titles = {t.id: t.channel_title for t in tenants}
+        return {
+            "stats": {
+                "tenants": sum(1 for t in tenants if not t.removed),
+                "paid": sum(1 for t in tenants if t.status == "active" and t.plan_code),
+                "trial": sum(1 for t in tenants if t.status == "trial"),
+                "expired": sum(1 for t in tenants if t.status == "expired"),
+                "revenue_month": self.db.revenue_since(month_start),
+                "cost_month": round(sum(costs.values()), 2),
+            },
+            "tenants": [{"id": t.id, "title": t.channel_title, "ref": t.channel_ref, "owner": t.owner_name,
+                         "owner_id": t.owner_id, "status": t.status, "plan": plans.get(t.plan_code, ""),
+                         "until": schedule.fmt_date(t.active_until) if t.active_until else None,
+                         "posts_today": self.db.posts_today(t.id), "cost_month": round(costs.get(t.id, 0.0), 2),
+                         "link": f"https://t.me/{t.channel_username}" if t.channel_username else ""}
+                        for t in reversed(tenants)],
+            "plans": [{**_plan_view(p), "active": p.active} for p in self.db.plans()],
+            "orders": [{**_order_view(o), "tenant": titles.get(o.tenant_id, f"#{o.tenant_id}")} for o in orders],
+            "payme": billing.public_payme_settings(self.db),
+            "webhook": f"{self.bot.public_url}/payme" if self.bot.public_url else "",
+        }
+
+    def admin_plan(self, body: dict) -> dict:
+        body = body or {}
+        fields = {}
+        if isinstance(body.get("name"), str) and body["name"].strip():
+            fields["name"] = body["name"].strip()[:60]
+        for key, lo, hi in (("price", 0, 100_000_000), ("posts_per_day", 1, schedule.MAX_SLOTS),
+                            ("replies_per_day", 0, 5000)):
+            if key in body:
+                try:
+                    fields[key] = max(lo, min(hi, int(body[key])))
+                except (TypeError, ValueError):
+                    raise ValueError(f"{key}: son bo'lishi kerak")
+        if isinstance(body.get("active"), bool):
+            fields["active"] = body["active"]
+        p = self.db.update_plan(str(body.get("code") or ""), **fields)
+        if not p:
+            raise ValueError("Tarif topilmadi")
+        return {"plan": {**_plan_view(p), "active": p.active}}
+
+    def admin_extend(self, body: dict) -> dict:
+        body = body or {}
+        try:
+            tid, days = int(body.get("tenant_id")), int(body.get("days"))
+        except (TypeError, ValueError):
+            raise ValueError("tenant_id va days son bo'lishi kerak")
+        if not -3650 <= days <= 3650:
+            raise ValueError("Kunlar soni noto'g'ri")
+        t = self.db.extend(tid, days)
+        if not t:
+            raise ValueError("Mijoz topilmadi")
+        plan = body.get("plan")
+        if plan is not None:
+            if plan and not self.db.plan(plan):
+                raise ValueError("Tarif topilmadi")
+            t = self.db.update_tenant(t.id, plan_code=plan or None)
+        if days > 0:
+            self.bot.notify(t.owner_id, f"✅ Obunangiz uzaytirildi: {schedule.fmt_date(t.active_until)}gacha. Rahmat!")
+        return {"until": schedule.fmt_date(t.active_until), "status": t.status}
+
+    def admin_payme(self, body: dict) -> dict:
+        return {"payme": billing.save_payme_settings(self.db, body or {})}
 
     def save_brand(self, t: Tenant, body: dict) -> dict:
         data = brandmod.clean(body or {})
@@ -93,7 +208,7 @@ class Panel:
         t = self.db.save_brand(t.id, data)
         if first:
             self.bot.notify(t.owner_id, f"🎉 Tayyor! Bepul sinov {schedule.fmt_date(t.active_until)}gacha. "
-                                        "Postlar jadval bo'yicha chiqadi: jadvalni panel → Sozlamalar'da o'zgartirasiz.")
+                                        "Postlar jadval bo'yicha chiqadi: jadvalni panel → Jadval bo'limida o'zgartirasiz.")
         return {"brand": t.brand, "status": t.status, "until": schedule.fmt_date(t.active_until)}
 
     def post_now(self, t: Tenant, body: dict) -> dict:
@@ -122,11 +237,25 @@ class Panel:
             self.bot.notify(t.owner_id, f"⚠️ Paneldan buyruq bajarilmadi: {str(e)[:300]}")
 
     def handle(self, user_id: int, method: str, path: str, body: dict | None) -> tuple[int, dict]:
+        if path.startswith("/api/admin/"):
+            if user_id != self.bot.admin:
+                return 403, {"error": "Faqat platforma egasi uchun"}
+            admin = {("GET", "/api/admin/summary"): lambda: self.admin_summary(),
+                     ("POST", "/api/admin/plan"): lambda: self.admin_plan(body),
+                     ("POST", "/api/admin/extend"): lambda: self.admin_extend(body),
+                     ("POST", "/api/admin/payme"): lambda: self.admin_payme(body)}.get((method, path))
+            if not admin:
+                return 404, {"error": "topilmadi"}
+            try:
+                return 200, admin()
+            except ValueError as e:
+                return 400, {"error": str(e)}
         t = self.db.tenant_by_owner(user_id)
         if (method, path) == ("GET", "/api/summary"):
-            return 200, self.summary(t)
+            return 200, self.summary(t, user_id)
         routes = {("POST", "/api/settings"): self.update_settings, ("POST", "/api/brand"): self.save_brand,
-                  ("POST", "/api/post"): self.post_now, ("POST", "/api/draft"): self.draft}
+                  ("POST", "/api/post"): self.post_now, ("POST", "/api/draft"): self.draft,
+                  ("POST", "/api/order"): self.order}
         fn = routes.get((method, path))
         if not fn:
             return 404, {"error": "topilmadi"}

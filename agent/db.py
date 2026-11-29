@@ -5,7 +5,7 @@ Serverda DATABASE_URL (Postgres), testlarda va lokal ishda SQLite ishlatiladi.
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import (JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text,
-                        UniqueConstraint, create_engine, func, select)
+                        UniqueConstraint, create_engine, func, inspect, select, text)
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -53,6 +53,7 @@ class Tenant(Base):
     trial_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     paid_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     removed: Mapped[bool] = mapped_column(Boolean, default=False)  # bot kanaldan chiqarilgan
+    plan_code: Mapped[str | None] = mapped_column(String(20), nullable=True)  # sotib olingan tarif
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
     @property
@@ -123,6 +124,56 @@ class Usage(Base):
     cost: Mapped[float] = mapped_column(Float, default=0.0)
 
 
+class Plan(Base):
+    """Tarif: oylik narx (so'm) va cheklovlar. Admin panelda o'zgartiriladi."""
+    __tablename__ = "plans"
+    code: Mapped[str] = mapped_column(String(20), primary_key=True)
+    name: Mapped[str] = mapped_column(String(60))
+    price: Mapped[int] = mapped_column(Integer)            # so'm / oy
+    posts_per_day: Mapped[int] = mapped_column(Integer)
+    replies_per_day: Mapped[int] = mapped_column(Integer)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Order(Base):
+    """Obuna xaridi (Payme orqali yoki admin qo'lda)."""
+    __tablename__ = "orders"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    plan_code: Mapped[str] = mapped_column(String(20))
+    months: Mapped[int] = mapped_column(Integer, default=1)
+    amount: Mapped[int] = mapped_column(Integer)            # so'm
+    method: Mapped[str] = mapped_column(String(10), default="payme")
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending / paid / cancelled
+    payme_transaction_id: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    payme_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    payme_time: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    performed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancel_reason: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    days_granted: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+    @property
+    def ref(self) -> str:
+        return f"s{self.id}"
+
+
+class KV(Base):
+    """Platforma sozlamalari (Payme kassasi va h.k.)."""
+    __tablename__ = "app_settings"
+    key: Mapped[str] = mapped_column(String(50), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+DEFAULT_PLANS = [
+    {"code": "start", "name": "Boshlang'ich", "price": 49_000, "posts_per_day": 2, "replies_per_day": 30, "sort": 1},
+    {"code": "standard", "name": "Standart", "price": 99_000, "posts_per_day": 4, "replies_per_day": 100, "sort": 2},
+    {"code": "pro", "name": "Pro", "price": 179_000, "posts_per_day": 8, "replies_per_day": 300, "sort": 3},
+]
+
+
 def cost_of(model: str, input_tokens: int, output_tokens: int) -> float:
     pin, pout = PRICES.get(model, PRICES["claude-sonnet-5-5"])
     return (input_tokens * pin + output_tokens * pout) / 1_000_000
@@ -146,7 +197,28 @@ class DB:
             kw = {"pool_pre_ping": True, "pool_size": 5, "max_overflow": 5, "pool_recycle": 300}
         self.engine = create_engine(url, **kw)
         Base.metadata.create_all(self.engine)
+        self._add_missing_columns()
         self.session = sessionmaker(self.engine, expire_on_commit=False)
+        self._seed_plans()
+
+    def _add_missing_columns(self) -> None:
+        """Mavjud jadvallarga keyin qo'shilgan ustunlarni qo'shadi (create_all buni qilmaydi)."""
+        insp = inspect(self.engine)
+        for table in Base.metadata.sorted_tables:
+            if not insp.has_table(table.name):
+                continue
+            have = {c["name"] for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name not in have and col.nullable:
+                    ddl = col.type.compile(dialect=self.engine.dialect)
+                    with self.engine.begin() as conn:
+                        conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN {col.name} {ddl}'))
+
+    def _seed_plans(self) -> None:
+        with self.session() as s:
+            if not s.scalar(select(func.count()).select_from(Plan)):
+                s.add_all(Plan(**p) for p in DEFAULT_PLANS)
+                s.commit()
 
     # --- mijozlar ---
     def get_tenant(self, tenant_id: int) -> Tenant | None:
@@ -205,7 +277,7 @@ class DB:
         t = self.get_tenant(tenant_id)
         return self.update_tenant(tenant_id, **{field: {**(getattr(t, field) or {}), **changes}}) if t else None
 
-    def save_brand(self, tenant_id: int, brand: dict, trial_days: int = 7) -> Tenant | None:
+    def save_brand(self, tenant_id: int, brand: dict, trial_days: int = 3) -> Tenant | None:
         """Brend anketasini saqlaydi; birinchi marta to'ldirilsa, bepul sinov boshlanadi."""
         t = self.get_tenant(tenant_id)
         if not t:
@@ -337,6 +409,70 @@ class DB:
             rows = s.execute(select(Usage.tenant_id, func.sum(Usage.cost)).where(Usage.day >= since_day)
                              .group_by(Usage.tenant_id))
             return {tid: float(c or 0) for tid, c in rows}
+
+
+    # --- tariflar ---
+    def plans(self, only_active: bool = False) -> list[Plan]:
+        with self.session() as s:
+            q = select(Plan).order_by(Plan.sort, Plan.price)
+            if only_active:
+                q = q.where(Plan.active.is_(True))
+            return list(s.scalars(q))
+
+    def plan(self, code: str | None) -> Plan | None:
+        if not code:
+            return None
+        with self.session() as s:
+            return s.get(Plan, code)
+
+    def update_plan(self, code: str, **fields) -> Plan | None:
+        with self.session() as s:
+            p = s.get(Plan, code)
+            if not p:
+                return None
+            for k, v in fields.items():
+                setattr(p, k, v)
+            s.commit()
+            return p
+
+    # --- sozlamalar (kalit → JSON) ---
+    def get_kv(self, key: str) -> dict:
+        with self.session() as s:
+            row = s.get(KV, key)
+            return dict(row.value or {}) if row else {}
+
+    def set_kv(self, key: str, value: dict) -> None:
+        with self.session() as s:
+            row = s.get(KV, key)
+            if row:
+                row.value = dict(value)
+            else:
+                s.add(KV(key=key, value=dict(value)))
+            s.commit()
+
+    # --- buyurtmalar ---
+    def create_order(self, tenant_id: int, plan_code: str, months: int, amount: int, method: str = "payme") -> Order:
+        with self.session() as s:
+            o = Order(tenant_id=tenant_id, plan_code=plan_code, months=months, amount=amount, method=method)
+            s.add(o)
+            s.commit()
+            return o
+
+    def get_order(self, order_id: int) -> Order | None:
+        with self.session() as s:
+            return s.get(Order, order_id)
+
+    def orders(self, tenant_id: int | None = None, limit: int = 100) -> list[Order]:
+        with self.session() as s:
+            q = select(Order).order_by(Order.id.desc()).limit(limit)
+            if tenant_id is not None:
+                q = q.where(Order.tenant_id == tenant_id)
+            return list(s.scalars(q))
+
+    def revenue_since(self, since: datetime) -> int:
+        with self.session() as s:
+            rows = s.scalars(select(Order).where(Order.status == "paid"))
+            return sum(o.amount for o in rows if o.performed_at and aware(o.performed_at) >= since)
 
 
 _db: DB | None = None

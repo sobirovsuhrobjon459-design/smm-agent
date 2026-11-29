@@ -32,11 +32,25 @@
   header p { margin: 2px 0 0; color: var(--hint); font-size: 13px; }
   .icon-btn { border: 0; background: var(--card); color: var(--text); width: 38px; height: 38px; border-radius: 50%;
     font-size: 18px; cursor: pointer; }
-  nav { position: sticky; top: 0; z-index: 5; display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px;
+  nav { position: sticky; top: 0; z-index: 5; display: flex; gap: 3px; overflow-x: auto; scrollbar-width: none;
     margin: 8px 12px 4px; padding: 4px; background: var(--card); border-radius: 12px; }
+  nav::-webkit-scrollbar { display: none; }
   nav[hidden] { display: none; }
-  nav button { border: 0; background: none; color: var(--hint); padding: 8px 0; border-radius: 9px;
-    font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; position: relative; }
+  nav button { flex: 1 0 auto; border: 0; background: none; color: var(--hint); padding: 8px 10px; border-radius: 9px;
+    font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; position: relative; white-space: nowrap; }
+  nav button[hidden] { display: none; }
+  .plan-card { border: 2px solid var(--line); border-radius: var(--radius); padding: 14px; cursor: pointer; background: var(--card); }
+  .plan-card.on { border-color: var(--accent); }
+  .plan-card .pn { font-weight: 700; font-size: 16px; }
+  .plan-card .pp { font-size: 22px; font-weight: 700; margin: 4px 0; letter-spacing: -.02em; }
+  .plan-card .pp small { font-size: 13px; color: var(--hint); font-weight: 500; }
+  .plan-card ul { margin: 6px 0 0; padding-left: 18px; color: var(--hint); font-size: 13px; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .kv { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .kv label { font-size: 12px; color: var(--hint); display: block; }
+  .kv input { width: 100% !important; text-align: left !important; }
+  select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; }
   .banner { border-radius: var(--radius); padding: 12px 14px; margin-top: 10px; font-size: 14px; }
   .banner.warn { background: rgba(228,138,27,.14); }
   .banner.err { background: rgba(224,73,62,.12); }
@@ -122,6 +136,8 @@
   <button data-tab="replies">Izohlar</button>
   <button data-tab="brand">Brend</button>
   <button data-tab="settings">Jadval</button>
+  <button data-tab="billing">Obuna</button>
+  <button data-tab="admin" hidden>Admin</button>
 </nav>
 <main id="main"><div class="loading">Yuklanmoqda…<br><small>Server uxlab qolgan bo'lsa, 1 daqiqagacha kutish mumkin</small></div></main>
 <div id="toast"></div>
@@ -244,11 +260,13 @@
         "Shundan keyin bepul sinov boshlanadi va postlar chiqa boshlaydi.",
         h("button", { class: "btn", onclick: function () { go("brand"); } }, "📝 Anketani ochish")));
     } else if (tn.status === "expired" || tn.status === "removed") {
-      out.push(h("div", { class: "banner err" }, tn.status === "removed"
-        ? "⛔ Bot kanaldan chiqarilgan yoki adminlikdan olingan. Qayta admin qiling."
-        : "⛔ Obuna muddati tugagan (" + tn.until + "). Postlar to'xtatildi: davom ettirish uchun administratorga yozing."));
+      out.push(tn.status === "removed"
+        ? h("div", { class: "banner err" }, "⛔ Bot kanaldan chiqarilgan yoki adminlikdan olingan. Qayta admin qiling.")
+        : h("div", { class: "banner err" }, "⛔ Obuna muddati tugagan (" + tn.until + "). Postlar to'xtatildi.",
+          h("button", { class: "btn", onclick: function () { go("billing"); } }, "💳 Obunani yangilash")));
     } else if (tn.status === "trial") {
-      out.push(h("div", { class: "banner ok" }, "🎁 Bepul sinov: " + tn.until + "gacha"));
+      out.push(h("div", { class: "banner ok" }, "🎁 Bepul sinov: " + tn.until + "gacha. ",
+        h("a", { href: "#", onclick: function (e) { e.preventDefault(); go("billing"); } }, "Tariflar →")));
     }
     if (!tn.group && tn.status !== "removed") {
       out.push(h("div", { class: "banner warn" }, h("b", null, "Izohlarga javob o'chiq. "),
@@ -342,7 +360,12 @@
           h("button", { class: "del", "aria-label": "O'chirish", onclick: function () { sched.splice(i, 1); draw(); } }, "✕")));
       });
       if (!sched.length) box.appendChild(h("div", { class: "empty" }, "Jadval bo'sh: avtomatik post chiqmaydi"));
-      if (sched.length < MAX_SLOTS) {
+      var cap = (s.limits && s.limits.posts_per_day) || MAX_SLOTS;
+      if (sched.length >= cap) {
+        box.appendChild(h("div", { class: "note", style: "margin:0" }, "«" + s.limits.name + "» tarifida kuniga " + cap +
+          " tagacha post. ", h("a", { href: "#", onclick: function (e) { e.preventDefault(); go("billing"); } }, "Tarifni o'zgartirish →")));
+      }
+      if (sched.length < cap) {
         box.appendChild(h("button", { class: "btn ghost", onclick: function () {
           var last = sched.length ? sched[sched.length - 1].time : "07:00";
           var hh = (Number(last.split(":")[0]) + 2) % 24;
@@ -461,7 +484,169 @@
       h("button", { class: "btn ghost", style: "margin-top:8px", onclick: load }, "Qo'shdim, yangilash"));
   }
 
-  var VIEWS = { today: viewToday, posts: viewPosts, replies: viewReplies, brand: viewBrand, settings: viewSettings };
+  function som(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " so'm"; }
+
+  var ORDER_STATUS = { paid: ["To'langan", "ok"], pending: ["Kutilmoqda", "warn"], cancelled: ["Bekor qilingan", "err"] };
+
+  function orderItem(o) {
+    var st = ORDER_STATUS[o.status] || [o.status, ""];
+    return h("div", { class: "item" }, h("div", { class: "meta" }, h("span", { class: "badge " + st[1] }, st[0]),
+      h("span", null, o.date), o.tenant ? h("span", null, o.tenant) : null),
+      h("div", null, h("b", null, som(o.amount)), " · " + o.plan + " · " + o.months + " oy"));
+  }
+
+  function viewBilling() {
+    var b = state.billing, sel = { plan: (b.plans[1] || b.plans[0] || {}).code, months: 1 };
+    b.plans.forEach(function (p) { if (p.code === b.plan.code) sel.plan = p.code; });
+    var cards = h("div", { class: "stack" }), monthsBox = h("div", { class: "seg" });
+    var pay = h("button", { class: "btn" });
+    function draw() {
+      cards.textContent = "";
+      b.plans.forEach(function (p) {
+        cards.appendChild(h("div", { class: "plan-card" + (p.code === sel.plan ? " on" : ""),
+          onclick: function () { sel.plan = p.code; draw(); } },
+          h("div", { class: "pn" }, p.name + (p.code === b.plan.code ? " ✓" : "")),
+          h("div", { class: "pp" }, som(p.price), h("small", null, " / oy")),
+          h("ul", null, h("li", null, "Kuniga " + p.posts_per_day + " tagacha post va test"),
+            h("li", null, "Kuniga " + p.replies_per_day + " ta izohga javob"),
+            h("li", null, "Brend uslubida yozish, panel, statistika"))));
+      });
+      monthsBox.textContent = "";
+      b.months.forEach(function (m) {
+        monthsBox.appendChild(h("button", { class: m === sel.months ? "on" : "",
+          onclick: function () { sel.months = m; draw(); } }, m + " oy"));
+      });
+      var plan = b.plans.filter(function (p) { return p.code === sel.plan; })[0];
+      pay.textContent = plan ? "Payme orqali to'lash · " + som(plan.price * sel.months) : "Tarifni tanlang";
+      pay.disabled = !plan || !b.payme_ready;
+    }
+    pay.addEventListener("click", function () {
+      pay.disabled = true;
+      api("/api/order", { plan: sel.plan, months: sel.months }).then(function (d) {
+        if (tg && tg.openLink) tg.openLink(d.url); else window.open(d.url, "_blank");
+        toast("To'lovdan keyin obuna avtomatik yoqiladi");
+      }).catch(function (e) { haptic("error"); toast(e.message); }).then(function () { pay.disabled = false; });
+    });
+    draw();
+    var cur = b.status === "trial" ? "🎁 Bepul sinov" : b.status === "active" ? "✅ " + b.plan.name
+      : b.status === "setup" ? "⚙️ Brend anketasi to'ldirilmagan" : "⛔ Muddati tugagan";
+    return [
+      h("h2", null, "Hozirgi holat"),
+      h("div", { class: "card" }, h("div", { class: "t", style: "font-weight:700" }, cur),
+        h("div", { class: "note", style: "margin:4px 0 0" }, (b.until ? b.until + "gacha · " : "") +
+          "kuniga " + b.plan.posts_per_day + " tagacha post, " + b.plan.replies_per_day + " ta izohga javob")),
+      h("h2", null, "Tarif tanlang"), cards,
+      h("h2", null, "Muddat"), h("div", { class: "card" }, monthsBox),
+      h("div", { style: "margin-top:16px" }, pay),
+      b.payme_ready ? h("p", { class: "note" }, "To'lov Payme sahifasida (Uzcard, Humo). To'lov o'tishi bilan obuna avtomatik yoqiladi, muddat hozirgi muddat ustiga qo'shiladi.")
+        : h("p", { class: "note err" }, "Onlayn to'lov tez orada ulanadi. Hozircha administratorga yozing."),
+      b.orders.length ? h("h2", null, "To'lovlarim") : null,
+      b.orders.length ? h("div", { class: "stack" }, b.orders.map(orderItem)) : null
+    ];
+  }
+
+  var admin = null, adminTab = "users";
+
+  function loadAdmin() {
+    return api("/api/admin/summary").then(function (d) { admin = d; if (tab === "admin") render(); })
+      .catch(function (e) { toast(e.message); });
+  }
+
+  function adminUsers() {
+    var plans = admin.plans;
+    return admin.tenants.length ? h("div", { class: "stack" }, admin.tenants.map(function (t) {
+      var st = { trial: ["Sinov", "ok"], active: ["Faol", "ok"], expired: ["Tugagan", "err"], setup: ["Sozlanmoqda", "warn"],
+        removed: ["Chiqarilgan", "err"] }[t.status] || [t.status, ""];
+      var select = h("select", null, h("option", { value: "" }, "Tarifsiz"),
+        plans.map(function (p) { return h("option", { value: p.code }, p.name); }));
+      plans.forEach(function (p) { if (p.name === t.plan) select.value = p.code; });
+      function extend(days) {
+        api("/api/admin/extend", { tenant_id: t.id, days: days, plan: select.value }).then(function (d) {
+          haptic("success"); toast("✅ " + d.until + "gacha"); loadAdmin();
+        }).catch(function (e) { toast(e.message); });
+      }
+      return h("div", { class: "item" },
+        h("div", { class: "meta" }, h("span", { class: "badge " + st[1] }, st[0]), h("span", null, "#" + t.id),
+          t.plan ? h("span", null, t.plan) : null, t.until ? h("span", null, t.until + "gacha") : null),
+        h("div", { class: "q" }, t.title + " (" + t.ref + ")"),
+        h("div", { class: "meta", style: "margin-top:4px" }, h("span", null, "Egasi: " + (t.owner || t.owner_id)),
+          h("span", null, "Bugun: " + t.posts_today + " post"), h("span", null, "Xarajat: $" + t.cost_month.toFixed(2))),
+        h("div", { class: "row", style: "margin-top:8px;align-items:center" }, select,
+          h("button", { class: "btn ghost", onclick: function () { extend(30); } }, "+30 kun"),
+          h("button", { class: "btn ghost", onclick: function () { extend(7); } }, "+7")),
+        t.link ? h("button", { class: "link", onclick: function () { openLink(t.link); } }, "Kanalni ochish →") : null);
+    })) : h("div", { class: "card empty" }, "Hali foydalanuvchi yo'q");
+  }
+
+  function adminPlans() {
+    return h("div", { class: "stack" }, admin.plans.map(function (p) {
+      var f = {};
+      ["name", "price", "posts_per_day", "replies_per_day"].forEach(function (k) {
+        f[k] = h("input", { type: k === "name" ? "text" : "number", value: String(p[k]) });
+      });
+      var act = toggle(p.active);
+      var save = h("button", { class: "btn", onclick: function () {
+        api("/api/admin/plan", { code: p.code, name: f.name.value, price: Number(f.price.value),
+          posts_per_day: Number(f.posts_per_day.value), replies_per_day: Number(f.replies_per_day.value),
+          active: act.input.checked }).then(function () { haptic("success"); toast("Saqlandi ✅"); loadAdmin(); })
+          .catch(function (e) { toast(e.message); });
+      } }, "Saqlash");
+      return h("div", { class: "card" },
+        h("div", { class: "set", style: "padding-top:0" }, h("div", { class: "t" }, p.name + " (" + p.code + ")"), act.el),
+        h("div", { class: "kv" },
+          h("div", null, h("label", null, "Nomi"), f.name), h("div", null, h("label", null, "Narx (so'm/oy)"), f.price),
+          h("div", null, h("label", null, "Kuniga post"), f.posts_per_day),
+          h("div", null, h("label", null, "Kuniga izoh"), f.replies_per_day)),
+        h("div", { style: "margin-top:10px" }, save));
+    }));
+  }
+
+  function adminPayme() {
+    var p = admin.payme, f = {};
+    ["merchant_id", "mxik", "package_code"].forEach(function (k) { f[k] = h("input", { type: "text", value: p[k] || "" }); });
+    f.key = h("input", { type: "text", placeholder: p.key_set ? "o'zgartirmaslik uchun bo'sh qoldiring" : "kassa kaliti" });
+    f.vat = h("input", { type: "number", value: String(p.vat || 0) });
+    var test = toggle(!!p.test);
+    var save = h("button", { class: "btn", onclick: function () {
+      api("/api/admin/payme", { merchant_id: f.merchant_id.value, key: f.key.value, test: test.input.checked,
+        mxik: f.mxik.value, package_code: f.package_code.value, vat: Number(f.vat.value) })
+        .then(function () { haptic("success"); toast("Saqlandi ✅"); loadAdmin(); }).catch(function (e) { toast(e.message); });
+    } }, "Saqlash");
+    return [h("div", { class: "card" },
+      h("label", { class: "f", style: "margin-top:0" }, "Kassa manzili (Payme kabinetiga kiriting)"),
+      h("div", { class: "mono" }, admin.webhook || "—"),
+      h("div", { class: "kv" },
+        h("div", null, h("label", null, "Merchant ID"), f.merchant_id),
+        h("div", null, h("label", null, "Kalit " + (p.key_set ? "✅" : "❌")), f.key),
+        h("div", null, h("label", null, "MXIK kodi"), f.mxik),
+        h("div", null, h("label", null, "O'lchov birligi kodi"), f.package_code),
+        h("div", null, h("label", null, "QQS %"), f.vat)),
+      h("div", { class: "set" }, h("div", null, h("div", { class: "t" }, "Test rejimi"),
+        h("div", { class: "d" }, "checkout.test.paycom.uz")), test.el),
+      save)];
+  }
+
+  function viewAdmin() {
+    if (!admin) { loadAdmin(); return h("div", { class: "loading" }, "Yuklanmoqda…"); }
+    var s = admin.stats;
+    var seg = h("div", { class: "seg", style: "margin-top:12px" }, [["users", "Foydalanuvchilar"], ["plans", "Tariflar"],
+      ["orders", "To'lovlar"], ["payme", "Payme"]].map(function (x) {
+      return h("button", { class: adminTab === x[0] ? "on" : "", onclick: function () { adminTab = x[0]; render(); } }, x[1]);
+    }));
+    var body = adminTab === "users" ? adminUsers() : adminTab === "plans" ? adminPlans() : adminTab === "payme" ? adminPayme()
+      : (admin.orders.length ? h("div", { class: "stack" }, admin.orders.map(orderItem)) : h("div", { class: "card empty" }, "Hali to'lov yo'q"));
+    return [
+      h("h2", null, "Platforma"),
+      h("div", { class: "grid3" }, stat(String(s.tenants), "Kanallar"), stat(String(s.paid), "Pullik"),
+        stat(String(s.trial), "Sinovda")),
+      h("div", { class: "grid", style: "margin-top:8px" }, stat(som(s.revenue_month), "Bu oy daromad"),
+        stat("$" + s.cost_month.toFixed(2), "Bu oy Claude xarajati", s.expired + " ta obunasi tugagan")),
+      seg, h("div", { style: "margin-top:10px" }, body)
+    ];
+  }
+
+  var VIEWS = { today: viewToday, posts: viewPosts, replies: viewReplies, brand: viewBrand, settings: viewSettings,
+    billing: viewBilling, admin: viewAdmin };
 
   function go(name) {
     tab = name;
@@ -479,6 +664,7 @@
       return;
     }
     nav.hidden = false;
+    nav.querySelector('[data-tab="admin"]').hidden = !state.is_admin;
     document.getElementById("sub").textContent = state.tenant.title + " · " + state.tenant.ref;
     var nodes = VIEWS[tab]();
     (Array.isArray(nodes) ? nodes : [nodes]).forEach(function add(n) {

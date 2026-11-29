@@ -14,7 +14,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import config, db as dbmod, migrate, webapp
+from . import billing, config, db as dbmod, migrate, webapp
 from .bot import Bot
 from .comments import Commenter
 from .scheduler import Scheduler
@@ -75,7 +75,7 @@ class App:
             self.bot.notify(self.bot.admin, f"⚠️ Izohga javob berishda xatolik: {str(e)[:300]}")
 
 
-def make_handler(app: App, secret: str, panel=None, token: str = ""):
+def make_handler(app: App, secret: str, panel=None, token: str = "", payme=None):
     secret_b = secret.encode()
 
     class Handler(BaseHTTPRequestHandler):
@@ -119,6 +119,12 @@ def make_handler(app: App, secret: str, panel=None, token: str = ""):
                 except ValueError:
                     return self._json(400, {"error": "bad json"})
                 return self._api("POST", path, body if isinstance(body, dict) else {})
+            if path == "/payme" and payme:
+                try:
+                    body = self._body()
+                except ValueError:
+                    return self._json(200, billing._err(None, -32700))
+                return self._json(200, payme.handle(body, self.headers.get("Authorization", "")))
             got = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "").encode("utf-8", "replace")
             if path != WEBHOOK_PATH or not hmac.compare_digest(got, secret_b):
                 return self._send(403, b"forbidden")
@@ -163,7 +169,8 @@ def main() -> None:
     panel = webapp.Panel(bot, database, app.post_jobs)
     secret = config.webhook_secret()
     port = int(os.environ.get("PORT", "8080"))
-    httpd = ThreadingHTTPServer(("0.0.0.0", port), make_handler(app, secret, panel=panel, token=token))
+    payme = billing.Payme(database, notify=lambda chat, text: bot.notify(bot.admin if chat == "admin" else chat, text))
+    httpd = ThreadingHTTPServer(("0.0.0.0", port), make_handler(app, secret, panel=panel, token=token, payme=payme))
     worker = threading.Thread(target=httpd.serve_forever, name="http", daemon=True)
     worker.start()
     log.info("Server %d-portda ishlayapti (@%s)", port, me.get("username"))

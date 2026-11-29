@@ -123,7 +123,7 @@ def test_brand_saved_starts_trial(db):
     assert t.status == "setup" and not t.is_active()
     t = db.save_brand(t.id, brandmod.clean(BRAND_FORM))
     assert t.status == "trial" and t.is_active()
-    assert timedelta(days=6) < t.active_until - dbmod.now() <= timedelta(days=7)
+    assert timedelta(days=2) < t.active_until - dbmod.now() <= timedelta(days=3)
     first_until = t.active_until
     assert db.save_brand(t.id, {"subject": "Fizika", "audience": "maktab"}).active_until == first_until
 
@@ -224,7 +224,7 @@ def test_admin_lists_and_extends_tenants(world):
     assert f"#{world.t.id}" in listing and "Ali ustoz kanali" in listing and "$0.00" in listing
     world.bot.handle(text_msg(f"/uzaytir {world.t.id} 30", uid=ADMIN))
     t = world.db.get_tenant(world.t.id)
-    assert t.status == "active" and t.active_until - dbmod.now() > timedelta(days=36)
+    assert t.status == "active" and t.active_until - dbmod.now() > timedelta(days=32)
     assert any("uzaytirildi" in x for x in world.tg.texts_to(OWNER))
     world.bot.handle(text_msg("/uzaytir xato", uid=ADMIN))
     assert "Format" in world.tg.texts_to(ADMIN)[-1]

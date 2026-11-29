@@ -9,7 +9,7 @@ import logging
 import re
 import threading
 
-from . import brand as brandmod, config, images, schedule, writer
+from . import billing, brand as brandmod, config, images, schedule, writer
 from .db import DB, Tenant, aware, local_day, now
 from .telegram_api import CAPTION_LIMIT, TelegramError, strip_html, visible_len
 
@@ -23,7 +23,7 @@ DRAFT_KEYBOARD = {
 }
 DONE_KEYBOARD = {"inline_keyboard": [[{"text": "✅ Kanalga joylandi", "callback_data": "noop"}]]}
 POLL_QUESTION = "To'g'ri javobni belgilang 👇"
-TRIAL_DAYS = 7
+TRIAL_DAYS = billing.TRIAL_DAYS
 STATUS_NAMES = {"setup": "⚙️ Sozlanmoqda (brend anketasi to'ldirilmagan)", "trial": "🎁 Bepul sinov",
                 "active": "✅ Faol", "expired": "⛔ Muddati tugagan", "removed": "⛔ Bot kanaldan chiqarilgan"}
 
@@ -34,6 +34,7 @@ HELP = """<b>Buyruqlar</b>
 • Qoralamaga <i>reply</i> qilib ko'rsatma yozing ("qisqaroq qil"): qayta yozaman
 • /panel: boshqaruv paneli (jadval, brend, izohlar, statistika)
 • /holat: kanal, izohlar guruhi va obuna holati
+• /obuna: tariflar va to'lov
 • /reja: 7 kunlik kontent reja
 • /insta [mavzu], /youtube mavzu, /reklama maqsad
 
@@ -409,12 +410,18 @@ class Bot:
             btn = self.panel_button()
             return self.notify(uid, "📊 Boshqaruv paneli" if btn else "Panel hozircha mavjud emas.",
                                reply_markup={"inline_keyboard": [[btn]]} if btn else None)
+        if cmd in ("/obuna", "/tarif", "/tolov"):
+            btn = self.panel_button("💳 Tarifni tanlash", "billing")
+            return self.notify(uid, self._plans_text(t), parse_mode="HTML",
+                               reply_markup={"inline_keyboard": [[btn]]} if btn else None)
         if t.status == "setup":
             btn = self.panel_button("📝 Brend anketasi", "brand")
             return self.notify(uid, "Avval brend anketasini to'ldiring: shundan keyin post yozaman.",
                                reply_markup={"inline_keyboard": [[btn]]} if btn else None)
         if not t.is_active():
-            return self.notify(uid, self._renew_text(t), parse_mode="HTML")
+            btn = self.panel_button("💳 Obunani yangilash", "billing")
+            return self.notify(uid, self._renew_text(t), parse_mode="HTML",
+                               reply_markup={"inline_keyboard": [[btn]]} if btn else None)
         with self.using(t):
             if cmd == "/reja":
                 self.tg.send_html(uid, writer.content_plan(recent=self.db.recent_previews(t.id), client=self.ai))
@@ -453,7 +460,7 @@ class Bot:
                     reply_markup={"inline_keyboard": rows} if rows else None)
 
     def health(self, t: Tenant) -> str:
-        cfg = schedule.effective(t.settings)
+        cfg = billing.effective(self.db, t)
         lines = [f"📢 <b>{html.escape(t.channel_title)}</b> ({html.escape(t.channel_ref)})",
                  f"Holat: {STATUS_NAMES.get(t.status, t.status)}"]
         if t.active_until:
@@ -465,14 +472,25 @@ class Bot:
         except TelegramError:
             lines.append("❌ Kanalni tekshirib bo'lmadi")
         lines.append("✅ Izohlar guruhi ulangan" if t.group_id else "➖ Izohlar guruhi ulanmagan")
+        lines.append(f"Tarif: {cfg['limits']['name']} (kuniga {cfg['limits']['posts_per_day']} tagacha post)")
         lines.append(f"Jadval: kuniga {len(cfg['schedule'])} ta" + ("" if cfg["auto_posts"] else " (o'chirilgan)"))
         lines.append(f"Bugun chiqdi: {self.db.posts_today(t.id)} ta")
         return "\n".join(lines)
 
+    def _plans_text(self, t: Tenant) -> str:
+        lines = ["<b>💳 Tariflar</b> (oyiga)", ""]
+        for p in self.db.plans(only_active=True):
+            lines.append(f"• <b>{html.escape(p.name)}</b>: {p.price:,} so'm — kuniga {p.posts_per_day} ta post, "
+                         f"{p.replies_per_day} ta izohga javob".replace(",", " "))
+        lines += ["", f"Hozir: {STATUS_NAMES.get(t.status, t.status)}"
+                      + (f", {schedule.fmt_date(t.active_until)}gacha" if t.active_until else ""),
+                  "To'lov Payme orqali: to'lov o'tishi bilan obuna avtomatik yoqiladi."]
+        return "\n".join(lines)
+
     def _renew_text(self, t: Tenant) -> str:
         return (f"⛔ <b>Obuna muddati tugagan</b> ({schedule.fmt_date(t.active_until)}).\n\n"
-                "Postlar va izohlarga javob to'xtatildi. Davom ettirish uchun obunani yangilang: "
-                "to'lov bo'yicha administratorga yozing.")
+                "Postlar va izohlarga javob to'xtatildi. Davom ettirish uchun tarifni tanlab, Payme orqali "
+                "to'lang: /obuna")
 
     # --- platforma egasi buyruqlari ---
     def _admin_command(self, cmd: str, arg: str) -> bool:
