@@ -1,5 +1,6 @@
 """Claude bilan kontent yozish: postlar, testlar, rejalar, YouTube, reklama va Instagram matnlari."""
 import json
+import os
 
 import anthropic
 
@@ -91,8 +92,15 @@ def _brand_system(extra: str) -> str:
     )
 
 
+def _client():
+    if not os.environ.get("ANTHROPIC_API_KEY", "").strip():
+        raise RuntimeError("ANTHROPIC_API_KEY qo'shilmagan. GitHub → Settings → Secrets and variables → Actions → "
+                           "New repository secret: nomi ANTHROPIC_API_KEY, qiymati console.anthropic.com dagi kalit.")
+    return anthropic.Anthropic()
+
+
 def _call(prompt: str, system: str, schema: dict | None = None, client=None, max_tokens: int = 16000):
-    client = client or anthropic.Anthropic()
+    client = client or _client()
     model = config.model()
     kw = dict(model=model, max_tokens=max_tokens, system=system,
               messages=[{"role": "user", "content": prompt}])

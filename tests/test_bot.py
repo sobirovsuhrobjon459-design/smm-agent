@@ -358,6 +358,14 @@ def test_refusal_raises_clear_error():
         b.send_draft()
 
 
+def test_missing_api_key_gives_clear_message(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    b, tg, _ = make()
+    b.ai = None  # haqiqiy mijoz yaratilishi kerak
+    with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY qo'shilmagan"):
+        b.send_draft()
+
+
 def test_strip_html():
     assert strip_html('<a href="x">havola</a> &lt;3') == "havola <3"
 
