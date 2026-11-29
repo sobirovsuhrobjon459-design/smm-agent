@@ -25,6 +25,25 @@ WEBHOOK_PATH = "/telegram"
 MAX_BODY = 1_000_000
 UPDATES = ["message", "callback_query", "my_chat_member"]
 
+# Render'ning bepul tarifi 15 daqiqa so'rov kelmasa serverni uxlatadi: keyingi kirish ~1 daqiqa
+# cho'ziladi, bot va panel ham kutib qoladi. Server o'z manzilini har 10 daqiqada so'rab, uyg'oq
+# turadi (Chittak'dagi kabi). Starter tarifda bu shart emas, lekin zarari ham yo'q.
+KEEP_AWAKE_SECONDS = 600
+
+
+def keep_awake(url: str, interval: float = KEEP_AWAKE_SECONDS, stop: threading.Event | None = None, get=None) -> None:
+    if not url:
+        return
+    if get is None:
+        import requests
+        get = requests.get
+    stop = stop or threading.Event()
+    while not stop.wait(interval):
+        try:
+            get(url.rstrip("/") + "/", timeout=20)
+        except Exception:
+            log.warning("Uyg'oq tutish so'rovi o'tmadi", exc_info=True)
+
 
 def _sender(update: dict) -> int | None:
     for key in ("message", "callback_query", "my_chat_member"):
@@ -177,6 +196,7 @@ def main() -> None:
 
     sched = Scheduler(bot, database, app.post_jobs)
     threading.Thread(target=sched.run_forever, name="jadval", daemon=True).start()
+    threading.Thread(target=keep_awake, args=(url,), name="uygoq", daemon=True).start()
 
     if url:
         tg.call("setWebhook", url=url + WEBHOOK_PATH, secret_token=secret, allowed_updates=UPDATES,

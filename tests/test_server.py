@@ -262,3 +262,27 @@ def test_migrate_legacy_channel(db, monkeypatch, tmp_path):
     assert db.post_by_mid(t.id, 87).details["togri_javob"] == "D" and len(db.posts(t.id)) == 2
     assert db.slots_taken(t.id, "2026-11-29") == {"08:05"}
     assert migrate.bootstrap(tg, db, ADMIN) is None  # ikkinchi marta hech narsa qilmaydi
+
+
+def test_keep_awake_pings_own_url_until_stopped():
+    import threading
+    from agent.server import keep_awake
+
+    stop = threading.Event()
+    calls = []
+
+    def fake_get(url, timeout):
+        calls.append(url)
+        if len(calls) == 1:
+            raise OSError("tarmoq xatosi")  # bitta xato siklni to'xtatmasin
+        if len(calls) >= 3:
+            stop.set()
+
+    keep_awake("https://smm.example/", interval=0, stop=stop, get=fake_get)
+    assert calls == ["https://smm.example/"] * 3
+
+
+def test_keep_awake_without_url_does_nothing():
+    from agent.server import keep_awake
+
+    keep_awake("", interval=0, get=lambda *a, **k: (_ for _ in ()).throw(AssertionError("chaqirilmasligi kerak")))
