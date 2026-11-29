@@ -138,7 +138,15 @@
   .tl-dot { width: 14px; height: 14px; border-radius: 50%; flex: none; margin-top: 21px; background: var(--ink); border: 3px solid var(--bg); box-sizing: content-box; margin-left: -3px; }
   .tl-dot.wait { background: var(--card); border: 3px solid #C3C9D8; width: 8px; height: 8px; margin-left: 0; }
   .tl-dot.bad { background: var(--danger); }
-  .tl-dot.next { background: var(--accent); box-shadow: 0 0 0 4px rgba(232,68,31,.18); }
+  .tl-dot.next { background: var(--accent); box-shadow: 0 0 0 4px rgba(232,68,31,.18); position: relative;
+    animation: dot-beat 1.6s ease-in-out infinite; }
+  /* keyingi post: doira yurakdek urib turadi, atrofidan to'lqin tarqaladi */
+  .tl-dot.next::before, .tl-dot.next::after { content: ""; position: absolute; inset: -3px; border-radius: 50%;
+    background: var(--accent); opacity: 0; animation: dot-wave 1.6s ease-out infinite; pointer-events: none; z-index: -1; }
+  .tl-dot.next::after { animation-delay: .8s; }
+  @keyframes dot-wave { 0% { transform: scale(1); opacity: .5; } 100% { transform: scale(3.2); opacity: 0; } }
+  @keyframes dot-beat { 0%, 100% { transform: scale(1); } 15% { transform: scale(1.18); } 30% { transform: scale(1); } }
+  @media (prefers-reduced-motion: reduce) { .tl-dot.next, .tl-dot.next::before, .tl-dot.next::after { animation: none; } }
   .tl-card { flex: 1; min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }
   .tl-card.plan { background: transparent; border-style: dashed; border-color: #C3C9D8; }
   .tl-card .k { font-size: 12px; font-weight: 700; color: var(--hint); letter-spacing: .03em; text-transform: uppercase; }
