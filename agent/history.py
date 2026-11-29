@@ -101,6 +101,12 @@ def auto_count_today() -> int:
     return sum(1 for e in _local() if e.get("auto") and e.get("date") == day)
 
 
+def slots_done_today() -> set[str]:
+    """Bugun jadval bo'yicha post chiqqan vaqtlar."""
+    day = today()
+    return {e["slot"] for e in _local() if e.get("slot") and e.get("date") == day}
+
+
 def add(text: str, key: str | None = None, **extra) -> None:
     path = config.HISTORY_FILE
     path.parent.mkdir(parents=True, exist_ok=True)

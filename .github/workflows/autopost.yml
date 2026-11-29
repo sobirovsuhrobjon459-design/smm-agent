@@ -1,18 +1,15 @@
 name: Avtomatik post
 
 on:
-  schedule:                 # Toshkent vaqti = UTC + 5. GitHub ba'zan 5–15 daqiqa kechiktiradi.
-    - cron: "5 3 * * *"     # 08:05
-    - cron: "5 8 * * *"     # 13:05
-    - cron: "5 12 * * *"    # 17:05
-    - cron: "5 16 * * *"    # 21:05
-  workflow_dispatch:        # qo'lda: Actions → Avtomatik post → Run workflow
+  schedule:
+    - cron: "2,17,32,47 * * * *"   # har 15 daqiqada jadvalni tekshiradi (jadval panelda o'zgartiriladi)
+  workflow_dispatch:                # qo'lda: Actions → Avtomatik post → Run workflow
     inputs:
       kind:
-        description: "Nima chiqsin: auto (navbat bo'yicha), post yoki test"
-        default: auto
+        description: "Nima chiqsin"
+        default: post
         type: choice
-        options: [auto, post, test]
+        options: [post, test]
 
 permissions:
   contents: write           # post tarixini (data/history.jsonl) saqlash uchun
@@ -24,27 +21,38 @@ concurrency:
 jobs:
   post:
     runs-on: ubuntu-latest
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+      TELEGRAM_ADMIN_ID: ${{ secrets.TELEGRAM_ADMIN_ID }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}   # ixtiyoriy (Neon)
+      AUTO_PLAN: ${{ vars.AUTO_PLAN }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-          cache: pip
-      - run: pip install -r requirements.txt
-      - run: python -m agent.autopost
+      - name: Vaqti kelgan post bormi
+        id: due
+        if: github.event_name == 'schedule'
+        run: |
+          pip install -q "requests>=2.31"
+          python -m agent.autopost --check
+      - name: Kutubxonalarni o'rnatish
+        if: steps.due.outputs.kind != '' || github.event_name == 'workflow_dispatch'
+        run: pip install -q -r requirements.txt
+      - name: Kanalga chiqarish
+        if: steps.due.outputs.kind != '' || github.event_name == 'workflow_dispatch'
+        run: python -m agent.autopost
         env:
-          POST_KIND: ${{ inputs.kind }}
+          POST_KIND: ${{ steps.due.outputs.kind || inputs.kind }}
+          POST_SLOT: ${{ steps.due.outputs.slot }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
-          TELEGRAM_ADMIN_ID: ${{ secrets.TELEGRAM_ADMIN_ID }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}   # ixtiyoriy: paneldagi sozlamalar (yoqish/o'chirish, tartib)
-          AUTO_PLAN: ${{ vars.AUTO_PLAN }}
           CARD_TITLE: ${{ vars.CARD_TITLE }}
           CARD_THEME: ${{ vars.CARD_THEME }}
           CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
       - name: Post tarixini saqlash
-        if: always()
+        if: always() && (steps.due.outputs.kind != '' || github.event_name == 'workflow_dispatch')
         run: |
           git config user.name "smm-agent"
           git config user.email "smm-agent@users.noreply.github.com"

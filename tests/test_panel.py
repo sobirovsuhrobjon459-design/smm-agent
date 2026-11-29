@@ -1,4 +1,4 @@
-"""Mini App paneli: Telegram imzosi, API va sozlamalar."""
+"""Mini App paneli: Telegram imzosi, API, jadval va qadalgan xabardagi sozlamalar."""
 import hashlib
 import hmac
 import json
@@ -13,10 +13,12 @@ from urllib.parse import urlencode
 
 import pytest
 
-from agent import autopost, comments, config, history, server, store, webapp
+from agent import autopost, comments, config, history, server, settings, store, webapp
+from agent.telegram_api import TelegramError
 from conftest import ADMIN, FakeAI, FakeTG
 
 TOKEN = "123:ABC"
+TZ = config.TZ
 
 
 def sign(user_id=ADMIN, token=TOKEN, auth_date=None, tamper=False):
@@ -39,26 +41,102 @@ def test_init_data_signature():
 
 
 def test_next_post_time():
-    tz = config.TZ
-    assert webapp.next_post_time(datetime(2026, 11, 29, 9, 0, tzinfo=tz)) == "bugun 13:05"
-    assert webapp.next_post_time(datetime(2026, 11, 29, 22, 0, tzinfo=tz)) == "ertaga 08:05"
+    sched = [{"time": "13:05", "kind": "test"}, {"time": "08:05", "kind": "post"}]
+    assert webapp.next_post_time(sched, datetime(2026, 11, 29, 9, 0, tzinfo=TZ)) == "bugun 13:05"
+    assert webapp.next_post_time(sched, datetime(2026, 11, 29, 22, 0, tzinfo=TZ)) == "ertaga 08:05"
+    assert webapp.next_post_time([], datetime(2026, 11, 29, 22, 0, tzinfo=TZ)) is None
 
 
 def test_settings_are_validated():
-    db = store.MemoryStore()
-    s = db.update_settings({"auto_posts": False, "reply_limit": "50", "plan": ["test", "xato", "post"],
-                            "replies": "ha", "boshqa": 1})
-    assert s["auto_posts"] is False and s["reply_limit"] == 50 and s["plan"] == ["test", "post"]
-    assert s["replies"] is True  # "ha" bool emas, standart qiymat qoladi
-    assert db.update_settings({"reply_limit": 99999})["reply_limit"] == 5000
+    s = settings.clean({"auto_posts": False, "reply_limit": "50", "replies": "ha", "boshqa": 1,
+                        "schedule": [{"time": "9:30", "kind": "test"}, {"time": "25:00", "kind": "post"},
+                                     {"time": "07:00", "kind": "video"}, {"time": "09:30", "kind": "post"},
+                                     {"time": "06:15", "kind": "post"}]})
+    assert s == {"auto_posts": False, "reply_limit": 50,
+                 "schedule": [{"time": "06:15", "kind": "post"}, {"time": "09:30", "kind": "post"}]}
+    many = [{"time": f"{h:02d}:00", "kind": "post"} for h in range(12)]
+    assert len(settings.clean({"schedule": many})["schedule"]) == settings.MAX_SLOTS
+    assert settings.clean({"reply_limit": 99999})["reply_limit"] == 5000
+    assert settings.defaults()["schedule"][0] == {"time": "08:05", "kind": "post"}
+
+
+class PinTG(FakeTG):
+    """Bot chatidagi qadalgan xabarni eslab qoladigan soxta Telegram."""
+
+    def __init__(self, pinned=None, fail_get=False):
+        super().__init__()
+        self.pinned, self.fail_get, self.texts = pinned, fail_get, {}
+
+    def call(self, method, **p):
+        if method == "getChat":
+            self.calls.append((method, p))
+            if self.fail_get:
+                raise TelegramError("network")
+            return {"id": ADMIN, "pinned_message": self.pinned} if self.pinned else {"id": ADMIN}
+        res = super().call(method, **p)
+        if method == "sendMessage":
+            self.texts[res["message_id"]] = p["text"]
+        if method == "pinChatMessage":
+            self.pinned = {"message_id": p["message_id"], "from": {"is_bot": True}, "text": self.texts[p["message_id"]]}
+        if method == "editMessageText":
+            self.pinned = {**self.pinned, "text": p["text"]}
+        return res
+
+
+def test_settings_live_in_pinned_message():
+    tg = PinTG()
+    s = settings.Settings(tg, ADMIN)
+    assert s.get()["schedule"] == settings.default_schedule()
+    s.update({"schedule": [{"time": "10:00", "kind": "test"}], "replies": False})
+    assert tg.sent("pinChatMessage") and tg.pinned["text"].startswith(settings.MARKER)
+
+    # Yangi jarayon (masalan, GitHub Actions) xuddi shu sozlamalarni o'qiydi
+    fresh = settings.Settings(tg, ADMIN)
+    got = fresh.get()
+    assert got["schedule"] == [{"time": "10:00", "kind": "test"}] and got["replies"] is False
+    fresh.update({"reply_limit": 7})
+    assert len(tg.sent("pinChatMessage")) == 1 and tg.sent("editMessageText")  # o'sha xabar tahrirlanadi
+    assert settings.Settings(tg, ADMIN).get()["reply_limit"] == 7
+
+
+def test_settings_not_overwritten_when_telegram_unreachable():
+    tg = PinTG(fail_get=True)
+    s = settings.Settings(tg, ADMIN)
+    assert s.get()["auto_posts"] is True  # standart qiymatlar bilan ishlayveradi
+    with pytest.raises(RuntimeError):
+        s.update({"auto_posts": False})
+    assert not tg.sent("sendMessage")
+
+
+def test_foreign_pinned_message_is_ignored():
+    tg = PinTG(pinned={"message_id": 5, "from": {"is_bot": False}, "text": settings.MARKER + "\n{\"replies\": false}"})
+    assert settings.Settings(tg, ADMIN).get()["replies"] is True
+
+
+# --- jadval bo'yicha avtomatik post ---
+
+SCHED = [{"time": "08:05", "kind": "post"}, {"time": "13:05", "kind": "test"}, {"time": "21:05", "kind": "post"}]
+
+
+@pytest.mark.parametrize("hhmm,done,expected", [
+    ("08:04", set(), None),           # hali vaqti kelmagan
+    ("08:20", set(), "08:05"),
+    ("08:20", {"08:05"}, None),       # bugun chiqib bo'lgan
+    ("09:40", set(), None),           # 90 daqiqadan ko'p kechikkan: o'tkazib yuboriladi
+    ("13:30", set(), "13:05"),
+])
+def test_due_slot(hhmm, done, expected):
+    h, m = map(int, hhmm.split(":"))
+    slot = autopost.due_slot(SCHED, datetime(2026, 11, 30, h, m, tzinfo=TZ), done)
+    assert (slot["time"] if slot else None) == expected
 
 
 class Bot:
     def __init__(self):
         self.calls, self.notes, self.admin = [], [], ADMIN
 
-    def auto_post(self, kind):
-        self.calls.append(("auto_post", kind))
+    def auto_post(self, kind, slot=None):
+        self.calls.append(("auto_post", kind, slot))
 
     def send_draft(self, topic):
         self.calls.append(("draft", topic))
@@ -66,6 +144,35 @@ class Bot:
     def notify(self, text):
         self.notes.append(text)
 
+
+def test_autopost_follows_panel_schedule(monkeypatch, tmp_path):
+    settings.get().update({"schedule": [{"time": "00:00", "kind": "test"}]})
+    monkeypatch.setattr(autopost, "find_due", lambda: {"time": "00:00", "kind": "test"})
+    made = []
+    import agent.bot
+    monkeypatch.setattr(agent.bot, "make_bot", lambda: made.append(Bot()) or made[-1])
+    autopost.main()
+    assert made[0].calls == [("auto_post", "test", "00:00")]
+
+    out = tmp_path / "out.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setattr("sys.argv", ["autopost", "--check"])
+    autopost.main()
+    assert out.read_text() == "kind=test\nslot=00:00\n"
+
+
+def test_autopost_off_in_panel_posts_nothing(monkeypatch):
+    settings.get().update({"auto_posts": False})
+    assert autopost.find_due() is None
+    monkeypatch.setenv("POST_KIND", "post")  # qo'lda ishga tushirilsa, baribir chiqadi
+    made = []
+    import agent.bot
+    monkeypatch.setattr(agent.bot, "make_bot", lambda: made.append(Bot()) or made[-1])
+    autopost.main()
+    assert made[0].calls == [("auto_post", "post", None)]
+
+
+# --- panel API ---
 
 def test_panel_summary_and_actions():
     db = store.get()
@@ -77,6 +184,7 @@ def test_panel_summary_and_actions():
 
     code, s = panel.handle("GET", "/api/summary", None)
     assert code == 200 and s["today"]["posts"] == 1 and s["today"]["replies"]["total"] == 2
+    assert s["today"]["posts_planned"] == 4
     assert s["posts"][0]["link"] == "https://t.me/kanal/85" and s["channel"] == "https://t.me/kanal"
     assert [r["user"] for r in s["waiting"]] == ["Ali"] and s["replies"][0]["user"] == "Vali"
     assert s["db"] == {"persistent": False, "error": None}
@@ -86,15 +194,17 @@ def test_panel_summary_and_actions():
     assert panel.handle("POST", "/api/draft", {"topic": "  logarifm  "})[0] == 200
     assert panel.handle("GET", "/api/yoq", None)[0] == 404
     jobs.shutdown(wait=True)
-    assert bot.calls == [("auto_post", "test"), ("draft", "logarifm")]
+    assert bot.calls == [("auto_post", "test", None), ("draft", "logarifm")]
 
-    assert panel.handle("POST", "/api/settings", {"replies": False})[1]["settings"]["replies"] is False
+    code, data = panel.handle("POST", "/api/settings", {"replies": False, "schedule": [{"time": "07:30", "kind": "test"}]})
+    assert data["settings"]["replies"] is False and data["settings"]["schedule"] == [{"time": "07:30", "kind": "test"}]
+    assert panel.handle("GET", "/api/summary", None)[1]["today"]["posts_planned"] == 1
 
 
 def test_replies_off_and_limit_come_from_panel_settings():
-    db = store.get()
+    db, cfg = store.get(), settings.get()
     tg, ai = FakeTG(), FakeAI()
-    c = comments.Commenter(tg, ADMIN, "@kanal", 42, ai=ai, db=db)
+    c = comments.Commenter(tg, ADMIN, "@kanal", 42, ai=ai, db=db, cfg=cfg)
     root = {"message_id": 10, "chat": {"id": -1, "type": "supergroup"}, "is_automatic_forward": True,
             "sender_chat": {"username": "kanal"}, "text": "Masala"}
 
@@ -102,24 +212,12 @@ def test_replies_off_and_limit_come_from_panel_settings():
         return {"message_id": 20 + i, "chat": {"id": -1, "type": "supergroup"}, "from": {"id": 100 + i},
                 "text": "savol bor", "reply_to_message": root}
 
-    db.update_settings({"replies": False})
+    cfg.update({"replies": False})
     assert c.handle(msg(0)) == "off" and not ai.prompts
-    db.update_settings({"replies": True, "reply_limit": 1})
+    cfg.update({"replies": True, "reply_limit": 1})
     assert c.handle(msg(1)) == "replied" and c.handle(msg(2)) == "limit"
     logged, = db.replies()
     assert logged["status"] == "replied" and logged["comment"] == "savol bor" and logged["answer"] == "<b>Javob</b>"
-
-
-def test_autopost_respects_panel_switch(monkeypatch):
-    store.get().update_settings({"auto_posts": False})
-    monkeypatch.setattr(autopost, "make_bot", lambda: pytest.fail("bot yaratilmasligi kerak"))
-    autopost.main()  # hech narsa chiqmaydi
-
-    made = []
-    monkeypatch.setenv("POST_KIND", "test")  # qo'lda ishga tushirilsa, baribir chiqadi
-    monkeypatch.setattr(autopost, "make_bot", lambda: made.append(Bot()) or made[-1])
-    autopost.main()
-    assert made[0].calls == [("auto_post", "test")]
 
 
 @pytest.fixture

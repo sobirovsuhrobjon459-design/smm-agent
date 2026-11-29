@@ -79,10 +79,14 @@
   input[type=number], input[type=text] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
     border-radius: 10px; padding: 9px 10px; width: 100%; }
   input[type=number] { width: 90px; text-align: center; }
-  .plan { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-  .chip { border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 20px; padding: 6px 12px;
-    font: inherit; font-size: 13px; cursor: pointer; }
-  .chip.test { color: var(--link); border-color: var(--link); }
+  .slot { display: flex; align-items: center; gap: 8px; }
+  input.time { font: inherit; font-weight: 600; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 8px; width: 96px; flex: none; }
+  .seg { display: flex; flex: 1; background: var(--bg); border-radius: 10px; padding: 3px; gap: 3px; min-width: 0; }
+  .seg button { flex: 1; border: 0; background: none; color: var(--hint); border-radius: 8px; padding: 7px 4px;
+    font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .seg button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .del { border: 0; background: none; color: var(--danger); font-size: 16px; width: 32px; height: 36px; flex: none; cursor: pointer; }
   .note { color: var(--hint); font-size: 13px; margin: 8px 4px 0; }
   .note.err { color: var(--danger); }
   #toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translate(-50%, 30px);
@@ -278,47 +282,72 @@
     return { input: input, el: h("label", { class: "switch" }, input, h("span")) };
   }
 
+  var MAX_SLOTS = 8;
+
   function viewSettings() {
     var s = state.settings;
     var auto = toggle(s.auto_posts), rep = toggle(s.replies);
     var limit = h("input", { type: "number", min: "0", max: "5000", value: String(s.reply_limit) });
-    var plan = s.plan.slice();
-    var planBox = h("div", { class: "plan" });
-    function drawPlan() {
-      planBox.textContent = "";
-      plan.forEach(function (k, i) {
-        planBox.appendChild(h("button", { class: "chip " + (k === "test" ? "test" : ""), onclick: function () {
-          plan[i] = k === "test" ? "post" : "test"; drawPlan();
-        } }, (i + 1) + ". " + (k === "test" ? "Test" : "Post")));
+    var sched = s.schedule.map(function (x) { return { time: x.time, kind: x.kind }; });
+    var box = h("div", { class: "stack" });
+    var count = h("span", null);
+    function draw() {
+      box.textContent = "";
+      sched.forEach(function (slot, i) {
+        var time = h("input", { type: "time", value: slot.time, class: "time" });
+        time.addEventListener("change", function () { slot.time = time.value; });
+        box.appendChild(h("div", { class: "slot" }, time,
+          h("div", { class: "seg" },
+            h("button", { class: slot.kind === "post" ? "on" : "", onclick: function () { slot.kind = "post"; draw(); } }, "📝 Post"),
+            h("button", { class: slot.kind === "test" ? "on" : "", onclick: function () { slot.kind = "test"; draw(); } }, "🧮 Test")),
+          h("button", { class: "del", "aria-label": "O'chirish", onclick: function () { sched.splice(i, 1); draw(); } }, "✕")));
       });
+      if (!sched.length) box.appendChild(h("div", { class: "empty" }, "Jadval bo'sh: avtomatik post chiqmaydi"));
+      if (sched.length < MAX_SLOTS) {
+        box.appendChild(h("button", { class: "btn ghost", onclick: function () {
+          var last = sched.length ? sched[sched.length - 1].time : "07:00";
+          var hh = (Number(last.split(":")[0]) + 2) % 24;
+          sched.push({ time: (hh < 10 ? "0" : "") + hh + ":" + last.split(":")[1], kind: "post" });
+          draw();
+        } }, "+ Post vaqti qo'shish"));
+      }
+      var posts = sched.filter(function (x) { return x.kind === "post"; }).length;
+      count.textContent = "Kuniga " + sched.length + " ta: " + posts + " post, " + (sched.length - posts) + " test";
     }
-    drawPlan();
+    draw();
     var save = h("button", { class: "btn", onclick: function () {
+      var times = sched.map(function (x) { return x.time; });
+      if (times.some(function (t) { return !t; })) return toast("Har bir qatorga vaqt kiriting");
+      if (new Set(times).size !== times.length) return toast("Bir xil vaqt ikki marta bo'lmasin");
       save.disabled = true;
       api("/api/settings", { auto_posts: auto.input.checked, replies: rep.input.checked,
-        reply_limit: Number(limit.value), plan: plan }).then(function (d) {
+        reply_limit: Number(limit.value), schedule: sched }).then(function (d) {
         state.settings = d.settings; haptic("success"); toast("Saqlandi ✅");
+        sched = d.settings.schedule.map(function (x) { return { time: x.time, kind: x.kind }; });
+        draw();
       }).catch(function (e) { haptic("error"); toast(e.message); }).then(function () { save.disabled = false; });
     } }, "Saqlash");
     var db = state.db;
     return [
-      h("h2", null, "Asosiy"),
-      h("div", { class: "card" },
-        h("div", { class: "set" }, h("div", null, h("div", { class: "t" }, "Avtomatik postlar"),
-          h("div", { class: "d" }, "Kuniga 4 marta kanalga post chiqadi")), auto.el),
-        h("div", { class: "set" }, h("div", null, h("div", { class: "t" }, "Izohlarga javob"),
-          h("div", { class: "d" }, "Post ostidagi savollarga bot javob beradi")), rep.el),
-        h("div", { class: "set" }, h("div", null, h("div", { class: "t" }, "Kunlik chegara"),
-          h("div", { class: "d" }, "Kuniga ko'pi bilan nechta izoh Claude'ga yuboriladi")), limit)),
-      h("h2", null, "Post tartibi"),
-      h("div", { class: "card" },
+      h("h2", null, "Post jadvali"),
+      h("div", { class: "card stack" },
+        h("div", { class: "set", style: "padding-top:0" }, h("div", null, h("div", { class: "t" }, "Avtomatik postlar"),
+          h("div", { class: "d" }, count)), auto.el),
+        box,
         h("div", { class: "d", style: "color:var(--hint);font-size:13px" },
-          "08:05 · 13:05 · 17:05 · 21:05 da shu tartibda chiqadi. O'zgartirish uchun bosing."), planBox),
+          "Toshkent vaqti. Post belgilangan vaqtdan keyin 15 daqiqa ichida chiqadi.")),
+      h("h2", null, "Izohlar"),
+      h("div", { class: "card" },
+        h("div", { class: "set", style: "padding-top:0" }, h("div", null, h("div", { class: "t" }, "Izohlarga javob"),
+          h("div", { class: "d" }, "Post ostidagi savollarga bot javob beradi")), rep.el),
+        h("div", { class: "set", style: "padding-bottom:0" }, h("div", null, h("div", { class: "t" }, "Kunlik chegara"),
+          h("div", { class: "d" }, "Kuniga ko'pi bilan nechta izoh Claude'ga yuboriladi")), limit)),
       h("div", { style: "margin-top:16px" }, save),
+      h("p", { class: "note" }, "Sozlamalar bot chatidagi qadalgan xabarda saqlanadi: uni o'chirmang."),
       h("p", { class: "note " + (db.persistent ? "" : "err") }, db.persistent
-        ? "✅ Baza ulangan: sozlamalar va izohlar tarixi saqlanadi."
+        ? "✅ Baza ulangan: izohlar tarixi saqlanadi."
         : (db.error ? "⚠️ Bazaga ulanib bo'lmadi: " + db.error
-          : "⚠️ Baza ulanmagan: sozlamalar server qayta ishga tushganda standart holatga qaytadi (README → Neon)."))
+          : "Baza ulanmagan: izohlar tarixi server uxlaganda tozalanadi (README → Neon)."))
     ];
   }
 

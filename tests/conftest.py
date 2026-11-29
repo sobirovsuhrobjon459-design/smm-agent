@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent import config, store
+from agent import config, settings, store
 from agent.telegram_api import Telegram, TelegramError
 
 ADMIN = 111
@@ -88,8 +88,10 @@ def tmp_data(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("TELEGRAM_CHANNEL_ID", "@kanal")
     store.reset(store.MemoryStore())
+    settings.reset(settings.Settings())  # Telegram'siz: sozlamalar xotirada
     yield
     store.reset(None)
+    settings.reset(None)
 
 
 def history_lines():

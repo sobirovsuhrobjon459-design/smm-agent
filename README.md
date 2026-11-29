@@ -1,7 +1,8 @@
 # SMM agent: Telegram kanal
 
 Agent kanalingizni o'zi yuritadi:
-- **Kuniga 4 ta post** chiqaradi (08:05, 13:05, 17:05, 21:05; post va test almashib turadi). Tasdiqlash kerak emas.
+- **Jadval bo'yicha postlar** chiqaradi (standart: kuniga 4 ta, 08:05, 13:05, 17:05, 21:05; post va test almashib turadi).
+  Vaqtlar, soni va turi panelda o'zgartiriladi. Tasdiqlash kerak emas.
 - **Post ostidagi izohlarga darhol javob beradi.** Savol, masala va test javoblariga javob yozadi, "rahmat", emoji va spamga javob bermaydi.
   O'quvchi masala rasmini yuborsa, rasmni ham o'qiydi. Javob bera olmasa (kurs narxi, noaniq savol), sizga havola bilan xabar yuboradi.
 
@@ -48,15 +49,19 @@ Bot chatidagi **Panel** tugmasi Telegram ichida panelni ochadi. Panel faqat sizg
 - **Bugun:** chiqqan postlar, keyingi post vaqti, izohlarga javoblar soni, sizni kutayotgan savollar. "Hozir post/test chiqarish" tugmalari ham shu yerda.
 - **Postlar:** mavzu bo'yicha qoralama yaratish, oxirgi postlar va ularning kanaldagi havolasi.
 - **Izohlar:** bot kimga nima deb javob bergani. Bot xato qilsa, shu yerdan izohni ochib, o'zingiz tuzatasiz.
-- **Sozlamalar:** avtomatik postlar va izohlarga javobni yoqish/o'chirish, kunlik chegara, post/test tartibi.
+- **Sozlamalar:** post jadvali (kuniga 0–8 ta, har biri uchun vaqt va tur: post yoki test), izohlarga javobni
+  yoqish/o'chirish, kunlik chegara.
 
-Sozlamalar va izohlar tarixi saqlanib qolishi uchun bepul **Neon** bazasini ulang:
+Sozlamalar bot chatidagi **qadalgan xabarda** saqlanadi: baza kerak emas va server uxlasa ham yo'qolmaydi.
+Bu xabarni o'chirmang va pindan olmang. GitHub Actions har 15 daqiqada shu jadvalni tekshiradi va vaqti kelgan postni chiqaradi.
+
+Izohlar tarixi ham saqlanib qolishi uchun bepul **Neon** bazasini ulang (ixtiyoriy):
 1. [neon.tech](https://neon.tech) → ro'yxatdan o'ting → **New project** (region: Frankfurt).
 2. **Connect** → *Connection string* ni nusxalang (`postgresql://...` bilan boshlanadi).
 3. Render → smm-agent → **Environment** → `DATABASE_URL` = shu qator → Save.
-4. GitHub → Secrets → `DATABASE_URL` = xuddi shu qator (paneldagi yoqish/o'chirish va tartib avtomatik postlarga ham ta'sir qilishi uchun).
+4. GitHub → Secrets → `DATABASE_URL` = xuddi shu qator (avtomatik postlar ham bazaga yozilsin).
 
-Baza ulanmasa ham panel ishlaydi, lekin bepul server uxlab qolganda sozlamalar standart holatga qaytadi va izohlar tarixi tozalanadi.
+Baza ulanmasa ham hammasi ishlaydi, faqat bepul server uxlab qolganda paneldagi izohlar jurnali tozalanadi.
 
 ## Sozlash
 
@@ -94,21 +99,21 @@ GitHub → *Variables* (postlar uchun) yoki Render → *Environment* (izohlar uc
 
 | Nomi | Standart | Ma'nosi |
 |---|---|---|
-| `AUTO_PLAN` | `post,test,post,test` | Kun davomidagi postlar tartibi (GitHub) |
+| `AUTO_PLAN` | `post,test,post,test` | Boshlang'ich jadvaldagi turlar (keyin panelda o'zgartiriladi) |
 | `CLAUDE_MODEL` | `claude-haiku-5-5` | Post yozadigan model |
 | `REPLY_MODEL` | `CLAUDE_MODEL` bilan bir xil | Izohlarga javob yozadigan model (Render) |
 | `REPLY_DAILY_LIMIT` | `200` | Kuniga ko'pi bilan nechta izoh Claude'ga yuboriladi (Render) |
 | `CARD_TITLE`, `CARD_THEME` | `brand.md` dagi nom | Rasmlar tepasidagi yozuv va rang mavzusi |
 
-Post vaqtlarini o'zgartirish: `.github/workflows/autopost.yml` dagi `cron` qatorlari (UTC, ya'ni Toshkent − 5 soat).
-Kuniga 5 ta post kerak bo'lsa, yana bitta `cron` qatori qo'shing.
+Post vaqtlari, soni va turi: panel → Sozlamalar → Post jadvali.
 
 ## Eslatmalar
 - Tokenlar faqat GitHub Secrets va Render Environment'da turadi, kodga yozilmaydi.
 - Repo public: `data/history.jsonl` hammaga ko'rinadi. Unda chiqqan postlar mazmuni, test javoblari va yechimlari bor.
   Server izohlarga javob berayotganda postda nima bo'lganini shu fayldan biladi.
 - Bot o'quvchilar o'zaro yozishgan gaplarga, sizning izohlaringizga va boshqa botlarga javob bermaydi.
-- GitHub cron ba'zan 5–15 daqiqa kechikadi, shuning uchun postlar vaqti taxminiy.
+- Post belgilangan vaqtdan keyin ~15 daqiqa ichida chiqadi. GitHub tekshiruvni o'tkazib yuborsa,
+  keyingi tekshiruvlar 90 daqiqa ichida baribir chiqaradi.
 - Testlarni lokal ishga tushirish: `pip install -r requirements.txt pytest` → `pytest`.
 
 ## Keyingi bosqichlar

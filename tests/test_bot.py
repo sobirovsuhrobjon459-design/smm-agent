@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent import autopost, bot as botmod, config, history
+from agent import bot as botmod, config, history
 from agent.telegram_api import TelegramError, strip_html
 from conftest import ADMIN, CHANNEL, NO_IMAGE, FakeAI, FakeTG, history_lines
 
@@ -81,15 +81,18 @@ def test_auto_quiz_that_fails_verification_is_not_published():
     assert tg.sent("sendMessage", chat_id=CHANNEL)
 
 
-def test_autopost_follows_daily_plan(monkeypatch):
-    assert [autopost.choose(["post", "test"], n) for n in range(4)] == ["post", "test", "post", "test"]
+def test_auto_post_records_schedule_slot():
+    b, tg, ai = make()
+    b.auto_post("post", slot="08:05")
+    history.add("qo'lda")
+    assert history.slots_done_today() == {"08:05"}
+
+
+def test_auto_plan_env_sets_default_schedule_kinds(monkeypatch):
     monkeypatch.setenv("AUTO_PLAN", "test, post, nimadir")
     assert config.auto_plan() == ["test", "post"]
     monkeypatch.setenv("AUTO_PLAN", "")
     assert config.auto_plan() == ["post", "test", "post", "test"]
-    history.add("eski", auto=True, kind="post")
-    history.add("qo'lda")
-    assert history.auto_count_today() == 1
 
 
 # --- qoralamalar ---

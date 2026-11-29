@@ -1,6 +1,6 @@
-"""Doimiy ma'lumotlar: panel sozlamalari, izohlarga javoblar jurnali va post tarixi.
+"""Izohlarga javoblar jurnali va post tarixi (sozlamalar alohida: settings.py).
 
-DATABASE_URL (masalan, Neon Postgres) berilsa, hammasi bazada saqlanadi va server uxlab qolsa ham yo'qolmaydi.
+DATABASE_URL (masalan, Neon Postgres) berilsa, bazada saqlanadi va server uxlab qolsa ham yo'qolmaydi.
 Berilmasa, xotirada saqlanadi (server qayta ishga tushganda tozalanadi).
 """
 import logging
@@ -13,31 +13,12 @@ log = logging.getLogger("smm-agent")
 KEEP = 500  # xotirada saqlanadigan yozuvlar soni
 
 
-def defaults() -> dict:
-    return {"auto_posts": True, "replies": True, "reply_limit": config.reply_daily_limit(), "plan": config.auto_plan()}
-
-
-def clean(changes: dict) -> dict:
-    """Paneldan kelgan sozlamalarni tekshiradi; noto'g'ri qiymatlar tashlab yuboriladi."""
-    out = {}
-    for key in ("auto_posts", "replies"):
-        if isinstance(changes.get(key), bool):
-            out[key] = changes[key]
-    try:
-        if "reply_limit" in changes:
-            out["reply_limit"] = max(0, min(5000, int(changes["reply_limit"])))
-    except (TypeError, ValueError):
-        pass
-    plan = changes.get("plan")
-    if isinstance(plan, list):
-        plan = [p for p in plan if p in config.KINDS][:8]
-        if plan:
-            out["plan"] = plan
-    return out
-
-
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def today() -> str:
+    return datetime.now(config.TZ).strftime("%Y-%m-%d")
 
 
 def _counts(statuses: list[str]) -> dict:
@@ -52,23 +33,13 @@ class MemoryStore:
     error = None
 
     def __init__(self):
-        self._settings: dict = {}
         self._replies: list[dict] = []
         self._posts: list[dict] = []
         self._lock = threading.Lock()
 
-    def settings(self) -> dict:
-        with self._lock:
-            return {**defaults(), **self._settings}
-
-    def update_settings(self, changes: dict) -> dict:
-        with self._lock:
-            self._settings.update(clean(changes))
-        return self.settings()
-
     def log_reply(self, item: dict) -> None:
         with self._lock:
-            self._replies.append({"at": _now(), "day": item.get("day") or history_day(), **item})
+            self._replies.append({"at": _now(), "day": item.get("day") or today(), **item})
             del self._replies[:-KEEP]
 
     def replies(self, limit: int = 50) -> list[dict]:
@@ -76,7 +47,7 @@ class MemoryStore:
             return list(reversed(self._replies[-limit:]))
 
     def replies_today(self) -> dict:
-        day = history_day()
+        day = today()
         with self._lock:
             return _counts([r.get("status", "") for r in self._replies if r.get("day") == day])
 
@@ -94,7 +65,6 @@ class PgStore:
     persistent = True
     error = None
     SCHEMA = """
-        create table if not exists smm_settings (key text primary key, value jsonb not null);
         create table if not exists smm_replies (id bigserial primary key, at timestamptz not null default now(),
                                                 day text not null, data jsonb not null);
         create index if not exists smm_replies_day on smm_replies (day);
@@ -111,20 +81,8 @@ class PgStore:
     def _conn(self):
         return self._psycopg.connect(self._url, autocommit=True, connect_timeout=10)
 
-    def settings(self) -> dict:
-        with self._conn() as c:
-            rows = c.execute("select key, value from smm_settings").fetchall()
-        return {**defaults(), **clean(dict(rows))}
-
-    def update_settings(self, changes: dict) -> dict:
-        with self._conn() as c:
-            for key, value in clean(changes).items():
-                c.execute("insert into smm_settings (key, value) values (%s, %s) "
-                          "on conflict (key) do update set value = excluded.value", (key, self._json(value)))
-        return self.settings()
-
     def log_reply(self, item: dict) -> None:
-        day = item.get("day") or history_day()
+        day = item.get("day") or today()
         with self._conn() as c:
             c.execute("insert into smm_replies (day, data) values (%s, %s)", (day, self._json({**item, "day": day})))
 
@@ -136,7 +94,7 @@ class PgStore:
     def replies_today(self) -> dict:
         with self._conn() as c:
             rows = c.execute("select coalesce(data->>'status', '') from smm_replies where day = %s",
-                             (history_day(),)).fetchall()
+                             (today(),)).fetchall()
         return _counts([r[0] for r in rows])
 
     def add_post(self, entry: dict) -> None:
@@ -147,10 +105,6 @@ class PgStore:
         with self._conn() as c:
             rows = c.execute("select data from smm_posts order by id desc limit %s", (KEEP,)).fetchall()
         return [r[0] for r in reversed(rows)]
-
-
-def history_day() -> str:
-    return datetime.now(config.TZ).strftime("%Y-%m-%d")
 
 
 _store = None

@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qsl
 
-from . import config, history, store
+from . import config, history, settings, store
 
 STATIC = Path(__file__).resolve().parent / "static"
 MAX_AGE = 24 * 3600  # initData shu muddatdan eski bo'lsa, qabul qilinmaydi
@@ -40,13 +40,15 @@ def verify_init_data(init_data: str, token: str, now=time.time) -> dict | None:
     return user if isinstance(user, dict) else None
 
 
-def next_post_time(now: datetime | None = None) -> str | None:
+def next_post_time(schedule: list[dict], now: datetime | None = None) -> str | None:
     now = (now or datetime.now(config.TZ)).astimezone(config.TZ)
+    times = sorted(s["time"] for s in schedule)
     for day in (0, 1):
-        for h, m in config.AUTO_TIMES:
+        for t in times:
+            h, m = map(int, t.split(":"))
             slot = (now + timedelta(days=day)).replace(hour=h, minute=m, second=0, microsecond=0)
             if slot > now:
-                return ("bugun " if day == 0 else "ertaga ") + slot.strftime("%H:%M")
+                return ("bugun " if day == 0 else "ertaga ") + t
     return None
 
 
@@ -57,22 +59,24 @@ def _post_view(e: dict) -> dict:
 
 
 class Panel:
-    def __init__(self, bot, jobs, db=None):
+    def __init__(self, bot, jobs, db=None, cfg=None):
         self.bot = bot
         self.jobs = jobs  # admin ishlari bajariladigan oqim (post yozish bir necha soniya oladi)
         self.db = db or store.get()
+        self.cfg = cfg or settings.get()
 
     def summary(self) -> dict:
-        settings = self.db.settings()
+        cfg = self.cfg.get()
         posts = history.entries()
         today = history.today()
         replies = self.db.replies(50)
+        on = cfg["auto_posts"] and cfg["schedule"]
         return {
-            "settings": settings,
+            "settings": cfg,
             "today": {
                 "posts": sum(1 for e in posts if e.get("date") == today and e.get("mids")),
-                "posts_planned": len(config.AUTO_TIMES),
-                "next_post": next_post_time() if settings["auto_posts"] else None,
+                "posts_planned": len(cfg["schedule"]) if cfg["auto_posts"] else 0,
+                "next_post": next_post_time(cfg["schedule"]) if on else None,
                 "replies": self.db.replies_today(),
             },
             "posts": [_post_view(e) for e in reversed(posts[-30:])],
@@ -83,7 +87,10 @@ class Panel:
         }
 
     def update_settings(self, body: dict) -> dict:
-        return {"settings": self.db.update_settings(body or {})}
+        try:
+            return {"settings": self.cfg.update(body or {})}
+        except RuntimeError as e:
+            raise ValueError(str(e))
 
     def post_now(self, body: dict) -> dict:
         kind = (body or {}).get("kind")

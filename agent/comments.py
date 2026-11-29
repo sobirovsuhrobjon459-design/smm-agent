@@ -12,7 +12,7 @@ import threading
 import time
 from collections import OrderedDict
 
-from . import history, store, writer
+from . import history, settings, store, writer
 from .telegram_api import TelegramError
 
 log = logging.getLogger("smm-agent")
@@ -43,14 +43,16 @@ def comment_link(chat: dict, mid: int, thread: int | None = None) -> str:
 
 
 class Commenter:
-    def __init__(self, tg, admin_id: int, channel_id: str, bot_id: int, ai=None, clock=time.time, db=None):
+    def __init__(self, tg, admin_id: int, channel_id: str, bot_id: int, ai=None, clock=time.time, db=None,
+                 cfg=None):
         self.tg = tg
         self.admin = admin_id
         self.channel = str(channel_id).strip()
         self.bot_id = bot_id
         self.ai = ai  # testlar uchun soxta Claude mijozi
         self.clock = clock
-        self.db = db or store.get()  # panel sozlamalari va javoblar jurnali
+        self.db = db or store.get()  # javoblar jurnali
+        self.cfg = cfg or settings.get()  # panel sozlamalari
         self.threads: OrderedDict[int, dict] = OrderedDict()  # muhokama (post) → post mazmuni
         self.lock = threading.Lock()
         self.warned_day = None
@@ -148,10 +150,10 @@ class Commenter:
         photo = _pick_photo(msg.get("photo") or [])
         if not photo and (not re.search(r"\w\w", text) or SHORT_THANKS.match(text)):
             return "skip"
-        settings = self.db.settings()
-        if not settings["replies"]:
+        cfg = self.cfg.get()
+        if not cfg["replies"]:
             return "off"  # panelda izohlarga javob o'chirilgan
-        if not self._allow(user.get("id"), settings["reply_limit"]):
+        if not self._allow(user.get("id"), cfg["reply_limit"]):
             return "limit"
 
         images = []

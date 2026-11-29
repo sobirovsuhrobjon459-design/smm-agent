@@ -136,8 +136,10 @@ class Bot:
         return quiz, warning
 
     # --- avtomatik postlar (GitHub Actions kuniga 4 marta chaqiradi) ---
-    def auto_post(self, kind: str = "post") -> str:
-        """Kanalga tasdiqlashsiz bitta post yoki test chiqaradi. Test tekshiruvdan o'tmasa, o'rniga post chiqadi."""
+    def auto_post(self, kind: str = "post", slot: str | None = None) -> str:
+        """Kanalga tasdiqlashsiz bitta post yoki test chiqaradi. Test tekshiruvdan o'tmasa, o'rniga post chiqadi.
+
+        slot: jadvaldagi vaqt ("08:05"); tarixga yoziladi, shu vaqt uchun ikkinchi marta post chiqmasin."""
         if kind == "test":
             try:
                 quiz, warning = self._make_quiz(None)
@@ -147,13 +149,14 @@ class Bot:
             if quiz and not warning:
                 sent = self._deliver_quiz(quiz, self.channel)
                 history.add(f"Test · {quiz.get('topic', '')}: {quiz.get('question', '')}",
-                            kind="test", auto=True, mids=[m["message_id"] for m in sent], details=_quiz_details(quiz))
+                            kind="test", auto=True, slot=slot, mids=[m["message_id"] for m in sent],
+                            details=_quiz_details(quiz))
                 return "test"
             self.notify(f"⚠️ Test tekshiruvdan o'tmadi, kanalga chiqarilmadi: {warning}\nO'rniga oddiy post chiqadi.")
         post = writer.write_post(recent=history.recent(), client=self.ai)
         sent = self._deliver_post(post, self.channel)
         text = strip_html(post.get("text", ""))
-        history.add(text, kind="post", auto=True, mids=[m["message_id"] for m in sent],
+        history.add(text, kind="post", auto=True, slot=slot, mids=[m["message_id"] for m in sent],
                     details={"text": text[:1500]})
         return "post"
 
