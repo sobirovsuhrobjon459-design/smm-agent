@@ -31,6 +31,7 @@ plt.rcParams.update({
     "mathtext.sf": _FAMILY,
     "mathtext.it": f"{_FAMILY}:italic",
     "mathtext.bf": f"{_FAMILY}:weight=800",
+    "mathtext.cal": f"{_FAMILY}:italic",  # mathcal{...} uchun (aks holda "cursive" shrifti qidiriladi)
     "mathtext.fallback": "stixsans",  # √, ≤, ∞ kabi belgilar Nunito'da bo'lmasa
 })
 
