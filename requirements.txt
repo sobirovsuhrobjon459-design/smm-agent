@@ -2,3 +2,4 @@ anthropic>=2.14,<3
 requests>=2.31
 matplotlib>=3.9
 psycopg[binary]>=3.2,<4
+sqlalchemy>=2.0,<3

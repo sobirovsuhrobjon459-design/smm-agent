@@ -1,5 +1,7 @@
 """Claude bilan kontent yozish: postlar, testlar, rejalar, YouTube, reklama va Instagram matnlari."""
 import base64
+import contextlib
+import contextvars
 import json
 import os
 
@@ -85,12 +87,38 @@ Rasm (image maydoni):
 _FALLBACK_MODELS = {"claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-fable-5-2"}
 
 
+_ctx: contextvars.ContextVar[dict | None] = contextvars.ContextVar("writer_ctx", default=None)
+
+
+@contextlib.contextmanager
+def for_brand(brand_text: str, on_usage=None):
+    """Shu blok ichidagi barcha yozuvlar shu brend uslubida bo'ladi; on_usage(model, kirish, chiqish) xarajatni yozadi."""
+    token = _ctx.set({"brand": brand_text, "on_usage": on_usage})
+    try:
+        yield
+    finally:
+        _ctx.reset(token)
+
+
 def _brand_system(extra: str) -> str:
+    ctx = _ctx.get()
+    brand_text = ctx["brand"] if ctx else config.brand()
     return (
         "Siz shaxsiy brend uchun Telegram kanal yurituvchi SMM mutaxassissiz. "
         "Postlarni muallifning o'zi yozgandek, uning ovozi va uslubida yozasiz.\n\n"
-        "<brend>\n" + config.brand() + "\n</brend>\n\n" + extra
+        "<brend>\n" + brand_text + "\n</brend>\n\n" + extra
     )
+
+
+def _record_usage(model: str, msg) -> None:
+    ctx = _ctx.get()
+    usage = getattr(msg, "usage", None)
+    if ctx and ctx.get("on_usage") and usage is not None:
+        try:
+            ctx["on_usage"](model, int(getattr(usage, "input_tokens", 0) or 0),
+                            int(getattr(usage, "output_tokens", 0) or 0))
+        except Exception:
+            pass  # xarajatni yozib bo'lmasa ham kontent yo'qolmasin
 
 
 def _client():
@@ -113,6 +141,7 @@ def _call(prompt, system: str, schema: dict | None = None, client=None, max_toke
         msg = client.beta.messages.create(betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kw)
     else:
         msg = client.messages.create(**kw)
+    _record_usage(model, msg)
     if getattr(msg, "stop_reason", None) == "refusal":
         raise RuntimeError("Claude bu so'rovni rad etdi, boshqa mavzu bilan urinib ko'ring")
     if getattr(msg, "stop_reason", None) == "max_tokens":
@@ -166,7 +195,7 @@ def content_plan(recent: list[str] | None = None, client=None) -> str:
 # --- Test (quiz) -------------------------------------------------------------------------------
 
 QUIZ_RULES = """\
-Siz abituriyentlar uchun test savollari tuzasiz. Maydonlar:
+Siz brenddagi auditoriya uchun (brend faylidagi fan bo'yicha) test savollari tuzasiz. Maydonlar:
 - question: masala sharti (rasmga chiqadi), formulalar $...$ ichida. 350 belgidan oshmasin.
 - options: 4 ta variant rasm uchun ($...$ LaTeX), faqat qiymatning o'zi, "A)" belgisisiz.
 - poll_options: xuddi shu 4 variant shu tartibda, Telegram so'rovnomasi uchun unicode belgilar bilan
@@ -174,7 +203,7 @@ Siz abituriyentlar uchun test savollari tuzasiz. Maydonlar:
 - correct: to'g'ri variant indeksi (0–3). To'g'ri javob o'rnini har safar tasodifiy tanlang.
 - explanation: qisqa yechim unicode belgilarda, 190 belgigacha (javob belgilangandan keyin ko'rinadi).
 - topic: mavzu nomi (1–3 so'z, masalan "Logarifm"). hashtag: bitta lotin so'z, # siz (masalan logarifm).
-Avval masalani o'zingiz oxirigacha yeching va javobni tekshiring. Noto'g'ri variantlar abituriyentlar
+Avval savolni o'zingiz oxirigacha yeching va javobni tekshiring. Noto'g'ri variantlar o'quvchilar
 ko'p yo'l qo'yadigan xatolardan kelib chiqsin. Faqat bitta variant to'g'ri bo'lishi shart."""
 
 
@@ -182,7 +211,7 @@ def write_quiz(topic: str | None = None, recent: list[str] | None = None, client
     if topic:
         prompt = f"Shu mavzuda bitta test savoli tuzing: {topic}"
     else:
-        prompt = "Brend faylidagi mavzulardan birini tanlab, abituriyentlar test uslubida bitta savol tuzing."
+        prompt = "Brend faylidagi mavzulardan birini tanlab, auditoriyaga mos test uslubida bitta savol tuzing."
     return _call(prompt + _recent_block(recent or []), _brand_system(QUIZ_RULES + "\n\n" + MATH_RULES),
                  QUIZ_SCHEMA, client)
 
@@ -193,7 +222,7 @@ def verify_quiz(quiz: dict, client=None) -> int:
     prompt = (f"Masala:\n{quiz['question']}\n\nVariantlar:\n{opts}\n\n"
               "Masalani mustaqil, bosqichma-bosqich yeching (working maydoniga qisqa yozing). "
               "answer: to'g'ri variant indeksi (A=0, B=1, C=2, D=3).")
-    system = "Siz tajribali matematika o'qituvchisisiz. Hisob-kitoblarni diqqat bilan tekshirasiz."
+    system = "Siz shu fan bo'yicha tajribali o'qituvchisiz. Har bir qadamni va hisob-kitobni diqqat bilan tekshirasiz."
     return int(_call(prompt, system, VERIFY_SCHEMA, client)["answer"])
 
 
@@ -215,7 +244,7 @@ Qachon javob berish kerak (reply=true):
 - postdagi xato haqida e'tiroz bildirsa;
 - darslar yoki kanal haqida savol bersa.
 Javob kerak emas (reply=false, text=""): "rahmat", maqtov, emoji, salomlashish, spam, reklama, haqorat,
-siyosat va matematikaga aloqasi yo'q gaplar.
+siyosat va kanal faniga aloqasi yo'q gaplar.
 
 Javob qoidalari:
 - Qisqa: 1–5 gap. Masala yechimi kerak bo'lsa, asosiy qadamlar bilan qisqa yeching (800 belgigacha).
@@ -287,7 +316,7 @@ def ad_texts(goal: str, client=None) -> str:
 
 INSTAGRAM_RULES = """\
 Instagram uchun post tayyorlaysiz. text: Instagram izohi (caption): oddiy matn, HTML va Markdown yo'q,
-1–3 ta qisqa abzats, oxirida harakatga chaqiriq va 8–12 ta hashtag (#matematika #abituriyent kabi).
+1–3 ta qisqa abzats, oxirida harakatga chaqiriq va 8–12 ta hashtag (fan va auditoriyaga mos).
 Rasm shart: kind="formula" yoki "graph" (kind="none" bo'lmasin)."""
 
 

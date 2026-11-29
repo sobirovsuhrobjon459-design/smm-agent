@@ -1,0 +1,17 @@
+name: Serverni uyg'oq tutish
+
+# Render'ning bepul serveri 15 daqiqa so'rovsiz qolsa uxlaydi va jadvaldagi postlar kechikadi.
+# Bu ish har 10 daqiqada serverga murojaat qiladi. Pullik (Starter) tarifga o'tilgach, bu fayl kerak emas.
+# Server manzili: Settings → Secrets and variables → Actions → Variables → SERVER_URL
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: curl -fsS --max-time 90 "${{ vars.SERVER_URL }}/" || true

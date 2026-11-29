@@ -1,8 +1,8 @@
-"""Doimiy ishlaydigan server (Render): Telegram webhook orqali izohlarga va admin buyruqlariga darhol javob beradi.
+"""Doimiy ishlaydigan server (Render): Telegram webhook, rejalashtiruvchi va Mini App paneli.
 
 Ishga tushirish: python -m agent.server
-Kerakli muhit o'zgaruvchilari: TELEGRAM_BOT_TOKEN, TELEGRAM_CHANNEL_ID, TELEGRAM_ADMIN_ID, ANTHROPIC_API_KEY.
-Render PORT va RENDER_EXTERNAL_URL ni o'zi beradi; server ishga tushganda webhook'ni o'zi o'rnatadi.
+Kerakli muhit o'zgaruvchilari: TELEGRAM_BOT_TOKEN, TELEGRAM_ADMIN_ID (platforma egasi), ANTHROPIC_API_KEY,
+DATABASE_URL (Postgres). Render PORT va RENDER_EXTERNAL_URL ni o'zi beradi.
 """
 import hmac
 import json
@@ -14,23 +14,34 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import config, store, webapp
-from .bot import make_bot
+from . import config, db as dbmod, migrate, webapp
+from .bot import Bot
 from .comments import Commenter
+from .scheduler import Scheduler
+from .telegram_api import Telegram
 
 log = logging.getLogger("smm-agent")
 WEBHOOK_PATH = "/telegram"
 MAX_BODY = 1_000_000
+UPDATES = ["message", "callback_query", "my_chat_member"]
+
+
+def _sender(update: dict) -> int | None:
+    for key in ("message", "callback_query", "my_chat_member"):
+        if key in update:
+            return (update[key].get("from") or {}).get("id")
+    return None
 
 
 class App:
     """Update'larni navbatga qo'yadi: Telegram'ga darhol "ok" qaytadi, ish esa fonda bajariladi."""
 
-    def __init__(self, bot, commenter, admin_workers: int = 1, comment_workers: int = 4):
+    def __init__(self, bot, commenter, user_workers: int = 4, comment_workers: int = 4, post_workers: int = 3):
         self.bot = bot
         self.commenter = commenter
-        self.admin_jobs = ThreadPoolExecutor(admin_workers, thread_name_prefix="admin")
+        self.user_jobs = ThreadPoolExecutor(user_workers, thread_name_prefix="foydalanuvchi")
         self.comment_jobs = ThreadPoolExecutor(comment_workers, thread_name_prefix="izoh")
+        self.post_jobs = ThreadPoolExecutor(post_workers, thread_name_prefix="post")
         self.seen: OrderedDict[int, bool] = OrderedDict()
         self.lock = threading.Lock()
         self.last_comment_warn = 0.0
@@ -41,28 +52,30 @@ class App:
             if uid in self.seen:  # Telegram javobni kutmay qayta yuborgan bo'lsa
                 return None
             self.seen[uid] = True
-            while len(self.seen) > 2000:
+            while len(self.seen) > 5000:
                 self.seen.popitem(last=False)
         msg = update.get("message") or {}
         if msg.get("chat", {}).get("type") in ("group", "supergroup"):
-            return self.comment_jobs.submit(self._run, self.commenter.handle, msg, True)
-        return self.admin_jobs.submit(self._run, self.bot.handle, update, False)
+            return self.comment_jobs.submit(self._run, self.commenter.handle, msg, None)
+        return self.user_jobs.submit(self._run, self.bot.handle, update, _sender(update))
 
-    def _run(self, fn, arg, is_comment: bool) -> None:
+    def _run(self, fn, arg, user_id: int | None) -> None:
         try:
             fn(arg)
         except Exception as e:
             log.exception("Update qayta ishlanmadi")
-            if is_comment:  # izoh xatolari ko'p bo'lsa, adminni har biri bilan bezovta qilmaymiz
-                now = time.monotonic()
-                with self.lock:
-                    if now - self.last_comment_warn < 600:
-                        return
-                    self.last_comment_warn = now
-            self.bot.notify(f"⚠️ {'Izohga javob berishda ' if is_comment else ''}xatolik: {str(e)[:300]}")
+            if user_id:  # foydalanuvchi buyrug'i: xatoni o'ziga aytamiz
+                self.bot.notify(user_id, f"⚠️ Xatolik yuz berdi, birozdan keyin qayta urinib ko'ring. ({str(e)[:150]})")
+                return
+            now = time.monotonic()  # izoh xatolari ko'p bo'lsa, platforma egasini har biri bilan bezovta qilmaymiz
+            with self.lock:
+                if now - self.last_comment_warn < 600:
+                    return
+                self.last_comment_warn = now
+            self.bot.notify(self.bot.admin, f"⚠️ Izohga javob berishda xatolik: {str(e)[:300]}")
 
 
-def make_handler(app: App, secret: str, panel=None, token: str = "", admin_id: int | None = None):
+def make_handler(app: App, secret: str, panel=None, token: str = ""):
     secret_b = secret.encode()
 
     class Handler(BaseHTTPRequestHandler):
@@ -92,7 +105,7 @@ def make_handler(app: App, secret: str, panel=None, token: str = "", admin_id: i
                 return self._send(200, (webapp.STATIC / "panel.html").read_bytes(), "text/html; charset=utf-8")
             if path.startswith("/api/"):
                 return self._api("GET", path, None)
-            self._send(200, b"ok")  # Render sog'liq tekshiruvi
+            self._send(200, b"ok")  # sog'liq tekshiruvi (va serverni uyg'otish)
 
         def do_HEAD(self):
             self.send_response(200)
@@ -121,10 +134,10 @@ def make_handler(app: App, secret: str, panel=None, token: str = "", admin_id: i
             if not panel:
                 return self._json(404, {"error": "panel yo'q"})
             user = webapp.verify_init_data(self.headers.get("X-Telegram-Init-Data", ""), token)
-            if not user or user.get("id") != admin_id:
-                return self._json(401, {"error": "Panel faqat kanal egasi uchun"})
+            if not user:
+                return self._json(401, {"error": "Panelni Telegram'dagi bot orqali oching"})
             try:
-                code, data = panel.handle(method, path, body)
+                code, data = panel.handle(user["id"], method, path, body)
             except Exception as e:
                 log.exception("Panel so'rovi bajarilmadi")
                 code, data = 500, {"error": str(e)[:300]}
@@ -138,30 +151,33 @@ def make_handler(app: App, secret: str, panel=None, token: str = "", admin_id: i
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(threadName)s %(message)s")
-    bot = make_bot()
-    me = bot.tg.call("getMe")
-    db = store.get()
-    if db.error:
-        bot.notify(f"⚠️ Bazaga ulanib bo'lmadi, panel ma'lumotlari vaqtincha xotirada saqlanadi: {db.error}")
-    app = App(bot, Commenter(bot.tg, bot.admin, bot.channel, me["id"], db=db))
-    panel = webapp.Panel(bot, app.admin_jobs, db=db)
-    secret = config.webhook_secret()
+    token = config.telegram_token()
+    tg = Telegram(token)
+    me = tg.call("getMe")
+    database = dbmod.get()
+    url = config.public_url().rstrip("/")
+    bot = Bot(tg, database, config.admin_id(), username=me.get("username", ""), public_url=url)
+    migrate.bootstrap(tg, database, bot.admin)
 
+    app = App(bot, Commenter(bot, database, me["id"]))
+    panel = webapp.Panel(bot, database, app.post_jobs)
+    secret = config.webhook_secret()
     port = int(os.environ.get("PORT", "8080"))
-    handler = make_handler(app, secret, panel=panel, token=config.telegram_token(), admin_id=bot.admin)
-    httpd = ThreadingHTTPServer(("0.0.0.0", port), handler)
+    httpd = ThreadingHTTPServer(("0.0.0.0", port), make_handler(app, secret, panel=panel, token=token))
     worker = threading.Thread(target=httpd.serve_forever, name="http", daemon=True)
     worker.start()
     log.info("Server %d-portda ishlayapti (@%s)", port, me.get("username"))
 
-    url = config.public_url().rstrip("/")
+    sched = Scheduler(bot, database, app.post_jobs)
+    threading.Thread(target=sched.run_forever, name="jadval", daemon=True).start()
+
     if url:
-        bot.tg.call("setWebhook", url=url + WEBHOOK_PATH, secret_token=secret,
-                    allowed_updates=["message", "callback_query"], max_connections=20)
+        tg.call("setWebhook", url=url + WEBHOOK_PATH, secret_token=secret, allowed_updates=UPDATES,
+                max_connections=40)
         log.info("Webhook o'rnatildi: %s%s", url, WEBHOOK_PATH)
-        try:  # bot chatidagi "Panel" tugmasi (faqat admin chatida)
-            bot.tg.call("setChatMenuButton", chat_id=bot.admin,
-                        menu_button={"type": "web_app", "text": "Panel", "web_app": {"url": url + "/app"}})
+        try:  # barcha chatlarda "Panel" tugmasi
+            tg.call("setChatMenuButton", menu_button={"type": "web_app", "text": "Panel",
+                                                      "web_app": {"url": url + "/app"}})
         except Exception:
             log.exception("Panel tugmasi o'rnatilmadi")
     else:

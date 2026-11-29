@@ -32,10 +32,25 @@
   header p { margin: 2px 0 0; color: var(--hint); font-size: 13px; }
   .icon-btn { border: 0; background: var(--card); color: var(--text); width: 38px; height: 38px; border-radius: 50%;
     font-size: 18px; cursor: pointer; }
-  nav { position: sticky; top: 0; z-index: 5; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+  nav { position: sticky; top: 0; z-index: 5; display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px;
     margin: 8px 12px 4px; padding: 4px; background: var(--card); border-radius: 12px; }
-  nav button { border: 0; background: none; color: var(--hint); padding: 8px 2px; border-radius: 9px;
-    font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; position: relative; }
+  nav[hidden] { display: none; }
+  nav button { border: 0; background: none; color: var(--hint); padding: 8px 0; border-radius: 9px;
+    font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; position: relative; }
+  .banner { border-radius: var(--radius); padding: 12px 14px; margin-top: 10px; font-size: 14px; }
+  .banner.warn { background: rgba(228,138,27,.14); }
+  .banner.err { background: rgba(224,73,62,.12); }
+  .banner.ok { background: rgba(47,166,106,.12); }
+  .banner .btn { margin-top: 10px; }
+  label.f { display: block; font-weight: 600; font-size: 14px; margin: 12px 0 4px; }
+  label.f small { display: block; font-weight: 400; color: var(--hint); font-size: 12px; }
+  textarea { font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 9px 10px; width: 100%; min-height: 64px; resize: vertical; }
+  .hero { text-align: center; padding: 28px 8px 8px; }
+  .hero h2 { text-transform: none; letter-spacing: 0; color: var(--text); font-size: 20px; margin: 8px 0; }
+  .hero p { color: var(--hint); margin: 0 0 18px; }
+  ol.steps { text-align: left; padding-left: 22px; margin: 0 0 18px; }
+  ol.steps li { margin: 6px 0; }
   nav button.on { background: var(--accent); color: var(--accent-text); }
   nav .dot { position: absolute; top: 4px; right: 8px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
     background: var(--warn); color: #fff; font-size: 10px; line-height: 16px; }
@@ -101,11 +116,12 @@
   <div><h1>Boshqaruv paneli</h1><p id="sub">SMM agent</p></div>
   <button class="icon-btn" id="refresh" aria-label="Yangilash">↻</button>
 </header>
-<nav id="tabs">
+<nav id="tabs" hidden>
   <button data-tab="today" class="on">Bugun</button>
   <button data-tab="posts">Postlar</button>
   <button data-tab="replies">Izohlar</button>
-  <button data-tab="settings">Sozlamalar</button>
+  <button data-tab="brand">Brend</button>
+  <button data-tab="settings">Jadval</button>
 </nav>
 <main id="main"><div class="loading">Yuklanmoqda…<br><small>Server uxlab qolgan bo'lsa, 1 daqiqagacha kutish mumkin</small></div></main>
 <div id="toast"></div>
@@ -221,10 +237,33 @@
     });
   }
 
+  function banners() {
+    var tn = state.tenant, out = [];
+    if (tn.status === "setup") {
+      out.push(h("div", { class: "banner warn" }, h("b", null, "Brend anketasini to'ldiring. "),
+        "Shundan keyin bepul sinov boshlanadi va postlar chiqa boshlaydi.",
+        h("button", { class: "btn", onclick: function () { go("brand"); } }, "📝 Anketani ochish")));
+    } else if (tn.status === "expired" || tn.status === "removed") {
+      out.push(h("div", { class: "banner err" }, tn.status === "removed"
+        ? "⛔ Bot kanaldan chiqarilgan yoki adminlikdan olingan. Qayta admin qiling."
+        : "⛔ Obuna muddati tugagan (" + tn.until + "). Postlar to'xtatildi: davom ettirish uchun administratorga yozing."));
+    } else if (tn.status === "trial") {
+      out.push(h("div", { class: "banner ok" }, "🎁 Bepul sinov: " + tn.until + "gacha"));
+    }
+    if (!tn.group && tn.status !== "removed") {
+      out.push(h("div", { class: "banner warn" }, h("b", null, "Izohlarga javob o'chiq. "),
+        "Kanalga muhokama guruhi ulang (Kanal → Tahrirlash → Muhokama) va botni o'sha guruhga qo'shing.",
+        state.group_link ? h("button", { class: "btn ghost", onclick: function () { openLink(state.group_link); } },
+          "💬 Botni guruhga qo'shish") : null));
+    }
+    return out;
+  }
+
   function viewToday() {
     var t = state.today, r = t.replies, s = state.settings;
     var answered = (r.replied || 0) + (r.escalated || 0);
     return [
+      banners(),
       h("h2", null, "Bugun"),
       h("div", { class: "grid" },
         stat(t.posts + "/" + t.posts_planned, "Kanalga chiqqan postlar"),
@@ -343,20 +382,108 @@
         h("div", { class: "set", style: "padding-bottom:0" }, h("div", null, h("div", { class: "t" }, "Kunlik chegara"),
           h("div", { class: "d" }, "Kuniga ko'pi bilan nechta izoh Claude'ga yuboriladi")), limit)),
       h("div", { style: "margin-top:16px" }, save),
-      h("p", { class: "note" }, "Sozlamalar bot chatidagi qadalgan xabarda saqlanadi: uni o'chirmang."),
-      h("p", { class: "note " + (db.persistent ? "" : "err") }, db.persistent
-        ? "✅ Baza ulangan: izohlar tarixi saqlanadi."
-        : (db.error ? "⚠️ Bazaga ulanib bo'lmadi: " + db.error
-          : "Baza ulanmagan: izohlar tarixi server uxlaganda tozalanadi (README → Neon)."))
+      db.error ? h("p", { class: "note err" }, "⚠️ " + db.error) : null
     ];
   }
 
-  var VIEWS = { today: viewToday, posts: viewPosts, replies: viewReplies, settings: viewSettings };
+  var BRAND_FIELDS = [
+    ["name", "Brend nomi", "Ustoz yoki o'quv markaz nomi, masalan: Ali ustoz", "input"],
+    ["subject", "Fan *", "Masalan: Matematika, Ingliz tili, Kimyo", "input"],
+    ["audience", "Auditoriya *", "Kimlar uchun: abituriyentlar, 5–9 sinf, IELTS'ga tayyorlanuvchilar…", "input"],
+    ["topics", "Asosiy mavzular", "Vergul bilan: logarifm, trigonometriya, matnli masalalar", "area"],
+    ["tone", "Ohang va uslub", "Masalan: samimiy, hazil aralash, qisqa va aniq", "input"],
+    ["goal", "Kanal maqsadi", "Masalan: kursga o'quvchi yig'ish, bepul tayyorlov", "input"],
+    ["avoid", "Nima qilmaslik kerak", "Masalan: boshqa markazlarni tilga olmaslik", "input"]
+  ];
+
+  function viewBrand() {
+    var b = state.brand || {}, inputs = {};
+    var save = h("button", { class: "btn" }, "Saqlash");
+    var body;
+    if (b.raw) {
+      inputs.raw = h("textarea", { style: "min-height:320px" });
+      inputs.raw.value = b.raw;
+      body = [h("label", { class: "f" }, "Brend matni", h("small", null,
+        "Agent har bir post va javobni shu matnga qarab yozadi.")), inputs.raw];
+    } else {
+      body = BRAND_FIELDS.map(function (f) {
+        var el = f[3] === "area" ? h("textarea") : h("input", { type: "text", maxlength: "300" });
+        el.value = b[f[0]] || "";
+        el.placeholder = f[2];
+        inputs[f[0]] = el;
+        return h("div", null, h("label", { class: "f" }, f[1]), el);
+      });
+      var samples = (b.samples || []).concat(["", "", ""]).slice(0, 3);
+      inputs.samples = samples.map(function (s) {
+        var el = h("textarea", { placeholder: "O'zingiz yozgan post (ixtiyoriy)" });
+        el.value = s;
+        return el;
+      });
+      body.push(h("label", { class: "f" }, "Namuna postlar", h("small", null,
+        "1–3 ta o'zingiz yozgan yaxshi post: agent uslubingizni shulardan o'rganadi. Bu postlar sifatiga eng ko'p ta'sir qiladi.")));
+      body = body.concat(inputs.samples);
+    }
+    save.addEventListener("click", function () {
+      var data = {};
+      Object.keys(inputs).forEach(function (k) {
+        data[k] = Array.isArray(inputs[k]) ? inputs[k].map(function (x) { return x.value; }) : inputs[k].value;
+      });
+      save.disabled = true;
+      api("/api/brand", data).then(function (d) {
+        state.brand = d.brand;
+        var first = state.tenant.status === "setup";
+        state.tenant.status = d.status; state.tenant.until = d.until;
+        haptic("success");
+        toast(first ? "🎉 Bepul sinov boshlandi!" : "Saqlandi ✅");
+        if (first) go("settings");
+      }).catch(function (e) { haptic("error"); toast(e.message); }).then(function () { save.disabled = false; });
+    });
+    return [
+      state.tenant.status === "setup" ? h("div", { class: "banner warn" },
+        "Bir marta to'ldiring: agent postlarni va izohlarga javoblarni shu ma'lumot asosida, sizning uslubingizda yozadi.") : null,
+      h("h2", null, "Brend"),
+      h("div", { class: "card" }, body),
+      h("div", { style: "margin-top:16px" }, save)
+    ];
+  }
+
+  function viewOnboarding() {
+    return h("div", { class: "card hero" },
+      h("div", { style: "font-size:44px" }, "👋"),
+      h("h2", null, "Kanalingizni ulang"),
+      h("p", null, "Men jadval bo'yicha post va testlar chiqaraman, izohlardagi savollarga javob beraman."),
+      h("ol", { class: "steps" },
+        h("li", null, "Pastdagi tugma orqali meni kanalingizga admin qiling («Post joylash» huquqi bilan)."),
+        h("li", null, "Brend anketasini to'ldiring (2 daqiqa)."),
+        h("li", null, "Tamom: 7 kunlik bepul sinov boshlanadi.")),
+      state.channel_link ? h("button", { class: "btn", onclick: function () { openLink(state.channel_link); } },
+        "➕ Kanalga qo'shish") : null,
+      h("button", { class: "btn ghost", style: "margin-top:8px", onclick: load }, "Qo'shdim, yangilash"));
+  }
+
+  var VIEWS = { today: viewToday, posts: viewPosts, replies: viewReplies, brand: viewBrand, settings: viewSettings };
+
+  function go(name) {
+    tab = name;
+    render();
+    window.scrollTo(0, 0);
+  }
 
   function render() {
     main.textContent = "";
+    var nav = document.getElementById("tabs");
+    if (state.onboarding) {
+      nav.hidden = true;
+      document.getElementById("sub").textContent = "SMM agent";
+      main.appendChild(viewOnboarding());
+      return;
+    }
+    nav.hidden = false;
+    document.getElementById("sub").textContent = state.tenant.title + " · " + state.tenant.ref;
     var nodes = VIEWS[tab]();
-    (Array.isArray(nodes) ? nodes : [nodes]).forEach(function (n) { if (n) main.appendChild(n); });
+    (Array.isArray(nodes) ? nodes : [nodes]).forEach(function add(n) {
+      if (Array.isArray(n)) n.forEach(add); else if (n) main.appendChild(n);
+    });
     var waiting = state.waiting.length;
     Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) {
       b.classList.toggle("on", b.getAttribute("data-tab") === tab);
@@ -373,7 +500,13 @@
       return;
     }
     api("/api/summary").then(function (d) {
+      var firstLoad = !state;
       state = d;
+      if (firstLoad) {
+        var hash = (location.hash || "").slice(1);
+        if (VIEWS[hash]) tab = hash;
+        else if (d.tenant && d.tenant.status === "setup") tab = "brand";
+      }
       render();
     }).catch(function (e) {
       main.textContent = "";

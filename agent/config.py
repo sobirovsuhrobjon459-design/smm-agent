@@ -1,13 +1,15 @@
-"""Sozlamalar: hammasi muhit o'zgaruvchilaridan (GitHub Secrets / Variables, Render Environment) olinadi."""
+"""Platforma sozlamalari: muhit o'zgaruvchilaridan (Render Environment) olinadi.
+
+Har bir mijozning (kanalning) sozlamalari esa bazada saqlanadi (db.py).
+"""
 import hashlib
 import os
-import re
 from datetime import timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BRAND_FILE = ROOT / "brand.md"
-HISTORY_FILE = ROOT / "data" / "history.jsonl"
+BRAND_FILE = ROOT / "brand.md"                   # eski bitta kanalli sozlama (migrate.py ko'chiradi)
+HISTORY_FILE = ROOT / "data" / "history.jsonl"   # eski post tarixi (migrate.py ko'chiradi)
 TZ = timezone(timedelta(hours=5))  # Toshkent vaqti (yozgi vaqt yo'q)
 KINDS = ("post", "test")
 
@@ -19,7 +21,7 @@ def _env(name: str) -> str:
 def _required(name: str) -> str:
     value = _env(name)
     if not value:
-        raise SystemExit(f"{name} topilmadi. Uni GitHub Secrets'ga (yoki Render → Environment'ga) qo'shing.")
+        raise SystemExit(f"{name} topilmadi. Uni Render → Environment'ga qo'shing.")
     return value
 
 
@@ -27,11 +29,8 @@ def telegram_token() -> str:
     return _required("TELEGRAM_BOT_TOKEN")
 
 
-def channel_id() -> str:
-    return _required("TELEGRAM_CHANNEL_ID")
-
-
 def admin_id() -> int:
+    """Platforma egasi: mijozlarni boshqaradi (/mijozlar, /uzaytir) va yangi mijozlar haqida xabar oladi."""
     raw = _required("TELEGRAM_ADMIN_ID")
     try:
         return int(raw)
@@ -48,42 +47,12 @@ def reply_model() -> str:
     return _env("REPLY_MODEL") or model()
 
 
-def _int(name: str, default: int, lo: int, hi: int) -> int:
-    try:
-        return max(lo, min(hi, int(_env(name) or default)))
-    except ValueError:
-        return default
-
-
-def reply_daily_limit() -> int:
-    """Kuniga izohlar uchun Claude'ga ko'pi bilan nechta so'rov yuboriladi (xarajat chegarasi)."""
-    return _int("REPLY_DAILY_LIMIT", 200, 0, 5000)
-
-
-def auto_plan() -> list[str]:
-    """Kun davomidagi avtomatik postlar tartibi, masalan "post,test,post,test"."""
-    plan = [p for p in re.split(r"[,\s;]+", _env("AUTO_PLAN").lower()) if p in KINDS]
-    return plan or ["post", "test", "post", "test"]
-
-
-# .github/workflows/autopost.yml dagi cron vaqtlari (Toshkent): panelda "keyingi post" uchun.
-AUTO_TIMES = [(8, 5), (13, 5), (17, 5), (21, 5)]
-
-
 def database_url() -> str:
-    """Postgres (masalan, Neon) manzili: panel sozlamalari va izohlar tarixi shu yerda saqlanadi."""
     return _env("DATABASE_URL")
 
 
-def channel_link(mid: int) -> str:
-    ch = _env("TELEGRAM_CHANNEL_ID")
-    if ch.startswith("@"):
-        return f"https://t.me/{ch[1:]}/{mid}"
-    return f"https://t.me/c/{ch.removeprefix('-100')}/{mid}" if ch else ""
-
-
 def history_url() -> str:
-    """Serverda: GitHub'dagi post tarixi (avtomatik postlar mazmunini izohlarga javobda bilish uchun)."""
+    """Eski post tarixi (GitHub'dagi data/history.jsonl): faqat birinchi ko'chirishda o'qiladi."""
     return _env("HISTORY_URL")
 
 
@@ -98,15 +67,5 @@ def webhook_secret() -> str:
 
 
 def brand() -> str:
-    return BRAND_FILE.read_text(encoding="utf-8")
-
-
-def card_brand() -> tuple[str, str]:
-    """Rasm sarlavhasi uchun brend nomi va kanal @nomi (brand.md dan olinadi)."""
-    text = brand()
-    name = _env("CARD_TITLE")
-    if not name:
-        m = re.search(r"^\s*-\s*Brend:\s*(.+)$", text, re.M)
-        name = m[1].strip() if m else ""
-    m = re.search(r"^\s*-\s*Kanal:.*?(@\w+)", text, re.M)
-    return name, (m[1] if m else "")
+    """Eski brend fayli (faqat ko'chirishda va brendsiz chaqiruvlarda)."""
+    return BRAND_FILE.read_text(encoding="utf-8") if BRAND_FILE.exists() else ""

@@ -1,17 +1,16 @@
-"""Telegram Mini App: admin uchun boshqaruv paneli (statistika, postlar, izohlar jurnali, sozlamalar).
+"""Telegram Mini App: har bir kanal egasi uchun boshqaruv paneli (jadval, brend, izohlar, statistika).
 
-Panel faqat Telegram ichida ochiladi. Har bir so'rovda Telegram imzolagan initData tekshiriladi:
-imzo bot tokeni bilan to'g'ri bo'lishi va foydalanuvchi TELEGRAM_ADMIN_ID bo'lishi shart.
+Har bir so'rovda Telegram imzolagan initData tekshiriladi; foydalanuvchi faqat o'z kanalini ko'radi.
 """
 import hashlib
 import hmac
 import json
 import time
-from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qsl
 
-from . import config, history, settings, store
+from . import brand as brandmod, schedule
+from .db import DB, Tenant, local_day
 
 STATIC = Path(__file__).resolve().parent / "static"
 MAX_AGE = 24 * 3600  # initData shu muddatdan eski bo'lsa, qabul qilinmaydi
@@ -37,93 +36,103 @@ def verify_init_data(init_data: str, token: str, now=time.time) -> dict | None:
         user = json.loads(pairs.get("user", "{}"))
     except ValueError:
         return None
-    return user if isinstance(user, dict) else None
-
-
-def next_post_time(schedule: list[dict], now: datetime | None = None) -> str | None:
-    now = (now or datetime.now(config.TZ)).astimezone(config.TZ)
-    times = sorted(s["time"] for s in schedule)
-    for day in (0, 1):
-        for t in times:
-            h, m = map(int, t.split(":"))
-            slot = (now + timedelta(days=day)).replace(hour=h, minute=m, second=0, microsecond=0)
-            if slot > now:
-                return ("bugun " if day == 0 else "ertaga ") + t
-    return None
-
-
-def _post_view(e: dict) -> dict:
-    mids = e.get("mids") or []
-    return {"date": e.get("date"), "kind": e.get("kind") or "post", "auto": bool(e.get("auto")),
-            "preview": e.get("preview", ""), "link": config.channel_link(mids[0]) if mids else ""}
+    return user if isinstance(user, dict) and user.get("id") else None
 
 
 class Panel:
-    def __init__(self, bot, jobs, db=None, cfg=None):
+    def __init__(self, bot, db: DB, jobs):
         self.bot = bot
-        self.jobs = jobs  # admin ishlari bajariladigan oqim (post yozish bir necha soniya oladi)
-        self.db = db or store.get()
-        self.cfg = cfg or settings.get()
+        self.db = db
+        self.jobs = jobs  # og'ir ishlar (post yozish) shu oqimda bajariladi
 
-    def summary(self) -> dict:
-        cfg = self.cfg.get()
-        posts = history.entries()
-        today = history.today()
-        db_error = self.db.error
+    def summary(self, t: Tenant | None) -> dict:
+        if not t:
+            return {"onboarding": True, "channel_link": self.bot.channel_link() if self.bot.username else ""}
+        cfg = schedule.effective(t.settings)
+        db_error = None
         try:
-            replies, counts = self.db.replies(50), self.db.replies_today()
-        except Exception as e:  # baza o'chgan yoki muddati tugagan bo'lsa ham panel ochilsin
+            replies, counts = self.db.replies(t.id, 50), self.db.replies_today(t.id)
+        except Exception as e:
             replies, counts = [], {"total": 0, "replied": 0, "silent": 0, "escalated": 0, "error": 0}
             db_error = "Bazaga ulanib bo'lmadi: " + (str(e).splitlines()[0][:150] if str(e) else type(e).__name__)
         on = cfg["auto_posts"] and cfg["schedule"]
+        posts = self.db.posts(t.id, 30)
+        today = local_day()
         return {
+            "tenant": {"id": t.id, "title": t.channel_title, "ref": t.channel_ref, "status": t.status,
+                       "until": schedule.fmt_date(t.active_until) if t.active_until else None,
+                       "group": bool(t.group_id)},
+            "brand": t.brand or {},
             "settings": cfg,
             "today": {
-                "posts": sum(1 for e in posts if e.get("date") == today and e.get("mids")),
+                "posts": self.db.posts_today(t.id),
                 "posts_planned": len(cfg["schedule"]) if cfg["auto_posts"] else 0,
-                "next_post": next_post_time(cfg["schedule"]) if on else None,
+                "next_post": schedule.next_post_time(cfg["schedule"]) if on else None,
                 "replies": counts,
             },
-            "posts": [_post_view(e) for e in reversed(posts[-30:])],
+            "posts": [{"date": p.day, "kind": p.kind, "auto": p.auto, "preview": p.preview,
+                       "link": t.link(p.mids[0]) if p.mids else ""} for p in posts],
             "replies": replies,
             "waiting": [r for r in replies if r.get("status") == "escalated" and r.get("day") == today],
-            "db": {"persistent": self.db.persistent, "error": db_error},
-            "channel": config.channel_link(0).rsplit("/", 1)[0] if config.channel_link(0) else "",
+            "db": {"persistent": True, "error": db_error},
+            "channel": f"https://t.me/{t.channel_username}" if t.channel_username else "",
+            "group_link": self.bot.group_link() if self.bot.username else "",
         }
 
-    def update_settings(self, body: dict) -> dict:
-        try:
-            return {"settings": self.cfg.update(body or {})}
-        except RuntimeError as e:
-            raise ValueError(str(e))
+    def update_settings(self, t: Tenant, body: dict) -> dict:
+        t = self.db.merge_json(t.id, "settings", schedule.clean(body or {}))
+        return {"settings": schedule.effective(t.settings)}
 
-    def post_now(self, body: dict) -> dict:
+    def save_brand(self, t: Tenant, body: dict) -> dict:
+        data = brandmod.clean(body or {})
+        if t.brand.get("raw") and not data.get("raw"):
+            data["raw"] = t.brand["raw"]  # eski matnli brend saqlanib qoladi
+        if not brandmod.is_complete(data):
+            raise ValueError("Kamida fan va auditoriyani kiriting")
+        first = t.status == "setup"
+        t = self.db.save_brand(t.id, data)
+        if first:
+            self.bot.notify(t.owner_id, f"🎉 Tayyor! Bepul sinov {schedule.fmt_date(t.active_until)}gacha. "
+                                        "Postlar jadval bo'yicha chiqadi: jadvalni panel → Sozlamalar'da o'zgartirasiz.")
+        return {"brand": t.brand, "status": t.status, "until": schedule.fmt_date(t.active_until)}
+
+    def post_now(self, t: Tenant, body: dict) -> dict:
         kind = (body or {}).get("kind")
-        if kind not in config.KINDS:
+        if kind not in schedule.KINDS:
             raise ValueError("kind: post yoki test bo'lishi kerak")
-        self.jobs.submit(self._run, self.bot.auto_post, kind)
+        self._require_active(t)
+        self.jobs.submit(self._run, t, self.bot.auto_post, t, kind)
         return {"ok": True, "message": "Tayyorlanyapti: 1–2 daqiqada kanalga chiqadi"}
 
-    def draft(self, body: dict) -> dict:
+    def draft(self, t: Tenant, body: dict) -> dict:
+        self._require_active(t)
         topic = " ".join(str((body or {}).get("topic") or "").split())[:300] or None
-        self.jobs.submit(self._run, self.bot.send_draft, topic)
+        self.jobs.submit(self._run, t, self.bot.send_draft, t, topic)
         return {"ok": True, "message": "Qoralama bir necha soniyada chatga keladi"}
 
-    def _run(self, fn, arg):
-        try:
-            fn(arg)
-        except Exception as e:
-            self.bot.notify(f"⚠️ Paneldan buyruq bajarilmadi: {str(e)[:300]}")
+    @staticmethod
+    def _require_active(t: Tenant) -> None:
+        if not t.is_active():
+            raise ValueError("Obuna faol emas" if t.brand else "Avval brend anketasini to'ldiring")
 
-    def handle(self, method: str, path: str, body: dict | None) -> tuple[int, dict]:
-        routes = {("GET", "/api/summary"): lambda: self.summary(),
-                  ("POST", "/api/settings"): lambda: self.update_settings(body),
-                  ("POST", "/api/post"): lambda: self.post_now(body),
-                  ("POST", "/api/draft"): lambda: self.draft(body)}
+    def _run(self, t: Tenant, fn, *args):
+        try:
+            fn(*args)
+        except Exception as e:
+            self.bot.notify(t.owner_id, f"⚠️ Paneldan buyruq bajarilmadi: {str(e)[:300]}")
+
+    def handle(self, user_id: int, method: str, path: str, body: dict | None) -> tuple[int, dict]:
+        t = self.db.tenant_by_owner(user_id)
+        if (method, path) == ("GET", "/api/summary"):
+            return 200, self.summary(t)
+        routes = {("POST", "/api/settings"): self.update_settings, ("POST", "/api/brand"): self.save_brand,
+                  ("POST", "/api/post"): self.post_now, ("POST", "/api/draft"): self.draft}
         fn = routes.get((method, path))
         if not fn:
             return 404, {"error": "topilmadi"}
+        if not t:
+            return 400, {"error": "Avval botni kanalingizga qo'shing"}
         try:
-            return 200, fn()
+            return 200, fn(t, body)
         except ValueError as e:
             return 400, {"error": str(e)}

@@ -1,10 +1,9 @@
 """Kanal post'lari ostidagi izohlarga (kanalga ulangan muhokama guruhi) Claude orqali javob berish.
 
-Telegram'da kanal post'i muhokama guruhiga avtomatik ko'chiriladi (is_automatic_forward), izohlar esa
-shu ko'chirilgan xabarga javob bo'lib keladi. Bot quyidagilarga javob beradi:
+Ko'p mijozli: guruh qaysi mijozning kanaliga ulangani bazadan topiladi. Bot javob beradi:
   - post'ning o'ziga yozilgan izohga;
   - botning o'z javobiga qaytarilgan javobga (suhbat davom etsa).
-Odamlar o'zaro yozishgan gaplarga, admin (kanal egasi) izohlariga va botlarga javob bermaydi.
+Odamlar o'zaro yozishgan gaplarga, kanal egasining izohlariga va botlarga javob bermaydi.
 """
 import logging
 import re
@@ -12,18 +11,18 @@ import threading
 import time
 from collections import OrderedDict
 
-from . import history, settings, store, writer
+from . import schedule, writer
+from .db import DB, Tenant, local_day
 from .telegram_api import TelegramError
 
 log = logging.getLogger("smm-agent")
 
-# Claude'ga yubormasdan o'tkazib yuboriladigan qisqa izohlar ("rahmat", "zo'r", "+" va h.k.)
 SHORT_THANKS = re.compile(
     r"^\W*(katta\s+)?(rahmat|raxmat|rahmet|tashakkur|spasibo|спасибо|thanks?( you)?|zo'?r|zor|super|ajoyib|"
     r"ok|okey|ha|xa|yo'?q|\+|\++)(\s+(ustoz|aka|opa|domla))?\W*$", re.I)
 USER_LIMIT = 6        # bitta odamga ...
 USER_WINDOW = 3600    # ... shuncha soniya ichida eng ko'pi bilan shuncha javob
-THREADS_KEPT = 300    # xotirada saqlanadigan post (muhokama) soni
+THREADS_KEPT = 1000   # xotirada saqlanadigan post (muhokama) soni
 
 
 def _pick_photo(sizes: list[dict]) -> dict | None:
@@ -38,114 +37,118 @@ def comment_link(chat: dict, mid: int, thread: int | None = None) -> str:
     if chat.get("username"):
         base = f"https://t.me/{chat['username']}/{mid}"
     else:
-        base = f"https://t.me/c/{str(chat.get('id', '')).removeprefix('-100')}/{mid}"
+        cid = str(chat.get("id", ""))
+        base = f"https://t.me/c/{cid[4:] if cid.startswith('-100') else cid.lstrip('-')}/{mid}"
     return base + (f"?thread={thread}" if thread else "")
 
 
 class Commenter:
-    def __init__(self, tg, admin_id: int, channel_id: str, bot_id: int, ai=None, clock=time.time, db=None,
-                 cfg=None):
-        self.tg = tg
-        self.admin = admin_id
-        self.channel = str(channel_id).strip()
+    def __init__(self, bot, db: DB, bot_id: int, clock=time.time):
+        self.bot = bot  # brend konteksti va xabar yuborish uchun
+        self.tg = bot.tg
+        self.db = db
         self.bot_id = bot_id
-        self.ai = ai  # testlar uchun soxta Claude mijozi
+        self.ai = bot.ai
         self.clock = clock
-        self.db = db or store.get()  # javoblar jurnali
-        self.cfg = cfg or settings.get()  # panel sozlamalari
-        self.threads: OrderedDict[int, dict] = OrderedDict()  # muhokama (post) → post mazmuni
+        self.threads: OrderedDict[tuple[int, int], dict] = OrderedDict()  # (guruh, muhokama) → post mazmuni
         self.lock = threading.Lock()
-        self.warned_day = None
-        self.users: dict[int, list[float]] = {}
+        self.warned: dict[int, str] = {}  # mijoz → chegara haqida ogohlantirilgan kun
+        self.users: dict[tuple[int, int], list[float]] = {}
 
-    # --- post'ni aniqlash va mazmunini bilish ---
-    def _ours(self, chat: dict | None) -> bool:
-        if not chat:
-            return False
-        if self.channel.startswith("@"):
-            return ("@" + (chat.get("username") or "")).lower() == self.channel.lower()
-        return str(chat.get("id")) == self.channel
-
-    def is_post(self, m: dict) -> bool:
-        """Kanal post'ining muhokama guruhidagi nusxasimi."""
+    # --- mijoz va post'ni aniqlash ---
+    @staticmethod
+    def _post_channel(m: dict) -> int | None:
+        """Xabar kanal post'ining guruhdagi nusxasi bo'lsa, kanal ID'si."""
         if not m or not m.get("is_automatic_forward"):
-            return False
-        origin = m.get("forward_origin") or {}
-        return self._ours(origin.get("chat") or m.get("sender_chat") or m.get("forward_from_chat"))
+            return None
+        chat = (m.get("forward_origin") or {}).get("chat") or m.get("sender_chat") or m.get("forward_from_chat") or {}
+        return chat.get("id")
 
-    def _context(self, root: dict) -> dict:
+    def _tenant(self, msg: dict) -> Tenant | None:
+        t = self.db.tenant_by_group(msg["chat"]["id"])
+        if t:
+            return t
+        # Guruh hali bog'lanmagan bo'lsa (bot guruhga oldinroq qo'shilgan): kanal post'i orqali topamiz.
+        for m in (msg, msg.get("reply_to_message") or {}):
+            cid = self._post_channel(m)
+            if cid:
+                t = self.db.tenant_by_channel(cid)
+                if t and not t.removed:
+                    return self.db.update_tenant(t.id, group_id=msg["chat"]["id"])
+        return None
+
+    def _context(self, t: Tenant, root: dict) -> dict:
         origin = root.get("forward_origin") or {}
         channel_mid = origin.get("message_id") or root.get("forward_from_message_id")
-        entry = history.find(channel_mid) if channel_mid else None
-        details = (entry or {}).get("details")
+        post = self.db.post_by_mid(t.id, channel_mid) if channel_mid else None
+        details = post.details if post and post.details else None
         text = root.get("text") or root.get("caption") or ""
         if root.get("poll"):
             p = root["poll"]
             opts = "\n".join(f"{'ABCDEFGHIJ'[i]}) {o['text']}" for i, o in enumerate(p.get("options", [])[:10]))
             text = (text + "\n\n" if text else "") + f"So'rovnoma: {p.get('question', '')}\n{opts}"
-        # Rasmli post mazmuni tarixda bo'lmasa, Claude rasmning o'zini ko'radi.
         photo = _pick_photo(root.get("photo") or []) if not details else None
         return {"text": text, "details": details, "photo": photo}
 
-    def _remember(self, root: dict) -> dict:
-        ctx = self._context(root)
+    def _remember(self, t: Tenant, root: dict) -> dict:
+        ctx = self._context(t, root)
+        key = (root["chat"]["id"], root["message_id"])
         with self.lock:
-            self.threads[root["message_id"]] = ctx
-            self.threads.move_to_end(root["message_id"])
+            self.threads[key] = ctx
+            self.threads.move_to_end(key)
             while len(self.threads) > THREADS_KEPT:
                 self.threads.popitem(last=False)
         return ctx
 
     # --- xarajat chegaralari ---
-    def _allow(self, user_id: int, limit: int) -> bool:
+    def _allow(self, t: Tenant, user_id: int, limit: int) -> bool:
         now = self.clock()
         try:
-            used = self.db.replies_today()["total"]  # bugun Claude'ga yuborilgan izohlar (bazada saqlanadi)
+            used = self.db.replies_today(t.id)["total"]
         except Exception:
-            log.exception("Bazadan bugungi hisob o'qilmadi")  # baza ishlamasa ham bot javob beraveradi
+            log.exception("Bazadan bugungi hisob o'qilmadi")
             used = 0
+        today = local_day()
         with self.lock:
             if used >= limit:
-                warn = self.warned_day != history.today()
-                self.warned_day = history.today()
+                warn = self.warned.get(t.id) != today
+                self.warned[t.id] = today
                 allowed = False
             else:
                 warn = False
-                recent = [t for t in self.users.get(user_id, []) if now - t < USER_WINDOW]
+                key = (t.id, user_id)
+                recent = [x for x in self.users.get(key, []) if now - x < USER_WINDOW]
                 allowed = len(recent) < USER_LIMIT
-                self.users[user_id] = recent + ([now] if allowed else [])
+                self.users[key] = recent + ([now] if allowed else [])
         if warn:
-            self._notify(f"ℹ️ Bugungi izohlar chegarasi ({limit} ta) tugadi, ertagacha izohlarga javob berilmaydi. "
-                         "Chegarani paneldagi Sozlamalar bo'limida o'zgartirasiz.")
+            self.bot.notify(t.owner_id, f"ℹ️ Bugungi izohlar chegarasi ({limit} ta) tugadi, ertagacha izohlarga "
+                                        "javob berilmaydi. Chegarani panel → Sozlamalar'da o'zgartirasiz.")
         return allowed
-
-    def _notify(self, text: str) -> None:
-        try:
-            self.tg.call("sendMessage", chat_id=self.admin, text=text[:4096], link_preview_options={"is_disabled": True})
-        except TelegramError:
-            log.exception("Adminga xabar yuborilmadi")
 
     # --- asosiy ish ---
     def handle(self, msg: dict) -> str | None:
-        """Guruh xabarini qayta ishlaydi. Natija (testlar va log uchun): root/skip/limit/replied/silent/None."""
+        """Guruh xabarini qayta ishlaydi. Natija (testlar va log uchun): root/skip/off/limit/replied/silent/None."""
         chat = msg.get("chat") or {}
         if chat.get("type") not in ("group", "supergroup"):
             return None
-        if self.is_post(msg):
-            self._remember(msg)
+        t = self._tenant(msg)
+        if not t or not t.is_active():
+            return None
+        if self._post_channel(msg) == t.channel_id:
+            self._remember(t, msg)
             return "root"
         user = msg.get("from") or {}
-        if user.get("is_bot") or msg.get("sender_chat") or user.get("id") == self.admin:
+        if user.get("is_bot") or msg.get("sender_chat") or user.get("id") == t.owner_id:
             return None
 
         reply = msg.get("reply_to_message") or {}
         thread = msg.get("message_thread_id")
         previous = None
-        if self.is_post(reply):
-            ctx = self._remember(reply)
+        if self._post_channel(reply) == t.channel_id:
+            ctx = self._remember(t, reply)
         elif (reply.get("from") or {}).get("id") == self.bot_id:
             with self.lock:
-                ctx = dict(self.threads.get(thread) or {})
+                ctx = dict(self.threads.get((chat["id"], thread)) or {})
             previous = reply.get("text") or reply.get("caption") or ""
         else:
             return None  # odamlar o'zaro gaplashyapti yoki post'ga aloqasiz xabar
@@ -154,10 +157,10 @@ class Commenter:
         photo = _pick_photo(msg.get("photo") or [])
         if not photo and (not re.search(r"\w\w", text) or SHORT_THANKS.match(text)):
             return "skip"
-        cfg = self.cfg.get()
+        cfg = schedule.effective(t.settings)
         if not cfg["replies"]:
-            return "off"  # panelda izohlarga javob o'chirilgan
-        if not self._allow(user.get("id"), cfg["reply_limit"]):
+            return "off"
+        if not self._allow(t, user.get("id"), cfg["reply_limit"]):
             return "limit"
 
         images = []
@@ -177,25 +180,23 @@ class Commenter:
         entry = {"user": author, "comment": text[:500], "photo": bool(photo), "link": link,
                  "post": " ".join((ctx.get("text") or "").split())[:120], "answer": "", "status": "error"}
         try:
-            answer = writer.reply_comment(text, post=ctx.get("text", ""), details=ctx.get("details"),
-                                          previous=previous, author=author, images=images, client=self.ai)
+            with self.bot.using(t):
+                answer = writer.reply_comment(text, post=ctx.get("text", ""), details=ctx.get("details"),
+                                              previous=previous, author=author, images=images, client=self.ai)
             reply_text = (answer.get("text") or "").strip()
             entry["answer"] = reply_text
+            entry["status"] = "escalated" if answer.get("escalate") else "silent"
             if answer.get("escalate"):
-                entry["status"] = "escalated"
-                self._notify(f"❓ Izohga sizning javobingiz kerak ({author or 'o‘quvchi'}):\n\n"
-                             f"«{text[:500] or '(rasm)'}»\n\n{link}")
+                self.bot.notify(t.owner_id, f"❓ Izohga sizning javobingiz kerak ({author or 'o‘quvchi'}):\n\n"
+                                            f"«{text[:500] or '(rasm)'}»\n\n{link}")
             if answer.get("reply") and reply_text:
                 self.tg.send_html(chat["id"], reply_text, reply_to=msg["message_id"])
-                entry["status"] = "escalated" if answer.get("escalate") else "replied"
+                if not answer.get("escalate"):
+                    entry["status"] = "replied"
                 return "replied"
-            entry["status"] = entry["status"] if answer.get("escalate") else "silent"
             return "silent"
         finally:
-            self._log(entry)
-
-    def _log(self, entry: dict) -> None:
-        try:
-            self.db.log_reply(entry)
-        except Exception:
-            log.exception("Izoh jurnalga yozilmadi")
+            try:
+                self.db.log_reply(t.id, entry)
+            except Exception:
+                log.exception("Izoh jurnalga yozilmadi")

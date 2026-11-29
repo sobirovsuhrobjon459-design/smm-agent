@@ -4,36 +4,39 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent import config, settings, store
+from agent import bot as botmod, config, db as dbmod
 from agent.telegram_api import Telegram, TelegramError
 
-ADMIN = 111
-CHANNEL = "@kanal"
+ADMIN = 111        # platforma egasi
+OWNER = 222        # o'qituvchi (kanal egasi)
+CHANNEL = -1001    # o'qituvchi kanali
+GROUP = -2002      # kanalning izohlar guruhi
+BOT_ID = 42
 NO_IMAGE = {"kind": "none", "title": "", "lines": [], "functions": [], "x_min": -5, "x_max": 5}
 QUIZ = {"topic": "Logarifm", "hashtag": "logarifm", "question": r"$\log_{2} 8 = ?$",
         "options": ["$2$", "$3$", "$4$", "$8$"], "poll_options": ["2", "3", "4", "8"],
         "correct": 1, "explanation": "2³ = 8, demak javob 3."}
+BRAND = {"name": "Ali ustoz", "subject": "Matematika", "audience": "abituriyentlar", "tone": "samimiy"}
 
 
 class FakeAI:
     """Soxta Claude: structured output so'ralsa, sxemaga mos JSON qaytaradi."""
 
     def __init__(self):
-        self.prompts = []
-        self.kwargs = []
+        self.prompts, self.kwargs, self.systems = [], [], []
         self.messages = self
         self.beta = SimpleNamespace(messages=self)
         self.image = NO_IMAGE
-        self.verify = [1]  # tekshiruvchi qaytaradigan javoblar navbati
+        self.verify = [1]
         self.reply = {"reply": True, "escalate": False, "text": "<b>Javob</b>"}
 
     def create(self, **kw):
         content = kw["messages"][0]["content"]
         self.prompts.append(content if isinstance(content, str) else content[-1]["text"])
         self.kwargs.append(kw)
+        self.systems.append(kw.get("system", ""))
         props = kw.get("output_config", {}).get("format", {}).get("schema", {}).get("properties", {})
         if "image" in props:
-            assert "<brend>" in kw["system"]
             text = json.dumps({"text": f"<b>Post {len(self.prompts)}</b>", "image": self.image})
         elif "poll_options" in props:
             text = json.dumps(QUIZ)
@@ -44,13 +47,16 @@ class FakeAI:
             text = json.dumps(self.reply)
         else:
             text = f"<b>Matn {len(self.prompts)}</b>"
-        return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=text)])
+        return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=text)],
+                               usage=SimpleNamespace(input_tokens=1000, output_tokens=500))
 
 
 class FakeTG:
-    def __init__(self, fail=None):
+    def __init__(self, fail=None, chats=None, members=None):
         self.calls = []
         self.fail = fail or {}
+        self.chats = chats or {}      # getChat natijalari
+        self.members = members or {}  # getChatMember natijalari (chat_id bo'yicha)
         self.mid = 100
         self.downloads = []
 
@@ -58,6 +64,12 @@ class FakeTG:
         self.calls.append((method, p))
         if method in self.fail:
             raise TelegramError(self.fail[method])
+        if method == "getMe":
+            return {"id": BOT_ID, "username": "smmaiagent"}
+        if method == "getChat":
+            return self.chats.get(p["chat_id"], {"id": p["chat_id"]})
+        if method == "getChatMember":
+            return self.members.get(p["chat_id"], {"status": "administrator", "can_post_messages": True})
         self.mid += 1
         return {"message_id": self.mid}
 
@@ -67,7 +79,7 @@ class FakeTG:
 
     def download(self, file_id):
         self.downloads.append(file_id)
-        return b"\xff\xd8\xff" + b"0" * 20  # JPEG boshlanishi
+        return b"\xff\xd8\xff" + b"0" * 20
 
     send_html = Telegram.send_html
     edit_html = Telegram.edit_html
@@ -79,21 +91,38 @@ class FakeTG:
     def sent(self, method, **match):
         return [p for m, p in self.calls if m == method and all(p.get(k) == v for k, v in match.items())]
 
+    def texts_to(self, chat_id):
+        return [p.get("text", "") for p in self.sent("sendMessage", chat_id=chat_id)]
+
 
 @pytest.fixture(autouse=True)
-def tmp_data(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "HISTORY_FILE", tmp_path / "history.jsonl")
-    for name in ("HISTORY_URL", "CLAUDE_MODEL", "REPLY_MODEL", "REPLY_DAILY_LIMIT", "AUTO_PLAN", "DATABASE_URL",
-                 "PUBLIC_URL", "RENDER_EXTERNAL_URL"):
+def clean_env(monkeypatch):
+    for name in ("CLAUDE_MODEL", "REPLY_MODEL", "DATABASE_URL", "PUBLIC_URL", "RENDER_EXTERNAL_URL",
+                 "TELEGRAM_CHANNEL_ID", "HISTORY_URL"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("TELEGRAM_CHANNEL_ID", "@kanal")
-    store.reset(store.MemoryStore())
-    settings.reset(settings.Settings())  # Telegram'siz: sozlamalar xotirada
-    yield
-    store.reset(None)
-    settings.reset(None)
 
 
-def history_lines():
-    path = config.HISTORY_FILE
-    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+@pytest.fixture
+def db():
+    d = dbmod.DB("sqlite://")
+    dbmod.reset(d)
+    yield d
+    dbmod.reset(None)
+
+
+def make_tenant(db, owner=OWNER, channel=CHANNEL, group=GROUP, brand=BRAND, settings=None, username="kanal"):
+    t, _ = db.link_channel(channel, owner, "Ali", username, "Ali ustoz kanali", group_id=group)
+    if brand:
+        t = db.save_brand(t.id, dict(brand))
+    if settings:
+        t = db.merge_json(t.id, "settings", settings)
+    return t
+
+
+@pytest.fixture
+def world(db):
+    """Bot + bitta faol mijoz."""
+    tg, ai = FakeTG(), FakeAI()
+    b = botmod.Bot(tg, db, ADMIN, username="smmaiagent", public_url="https://srv.example", ai=ai)
+    t = make_tenant(db)
+    return SimpleNamespace(bot=b, tg=tg, ai=ai, db=db, t=t)
