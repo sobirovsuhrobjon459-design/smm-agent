@@ -103,8 +103,10 @@ def clean_env(monkeypatch):
 
 
 @pytest.fixture
-def db():
-    d = dbmod.DB("sqlite://")
+def db(tmp_path):
+    # Fayldagi baza: har bir oqim o'z ulanishini oladi (Postgres'dagidek). Xotiradagi "sqlite://"
+    # bitta ulanishni hamma oqimlarga bo'lishadi va bir oqim boshqasining yozuvini bekor qilib yuborardi.
+    d = dbmod.DB(f"sqlite:///{tmp_path / 'test.db'}")
     dbmod.reset(d)
     yield d
     dbmod.reset(None)

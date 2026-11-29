@@ -63,7 +63,9 @@ class App:
         self.post_jobs = ThreadPoolExecutor(post_workers, thread_name_prefix="post")
         self.seen: OrderedDict[int, bool] = OrderedDict()
         self.lock = threading.Lock()
-        self.last_comment_warn = 0.0
+        # -inf: server endi ishga tushgan bo'lsa ham birinchi xato adminga albatta yetib boradi
+        # (time.monotonic() kompyuter yoqilganidan beri sanaladi va 600 dan kichik bo'lishi mumkin)
+        self.last_comment_warn = float("-inf")
 
     def dispatch(self, update: dict):
         uid = update.get("update_id")
