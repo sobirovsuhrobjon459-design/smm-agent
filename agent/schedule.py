@@ -70,6 +70,35 @@ def next_post_time(schedule: list[dict], now: datetime | None = None) -> str | N
     return None
 
 
+def day_timeline(schedule: list[dict], posts: dict, now: datetime | None = None) -> list[dict]:
+    """Bugungi jadval: har bir vaqt uchun holat. posts: {"07:00": {"status", "preview", "link"}}.
+
+    Holatlar: done (chiqdi), pending (yozilmoqda), failed (chiqmadi), missed (vaqti o'tdi, chiqmadi),
+    due (hozir chiqishi kerak), planned (rejada). Birinchi "planned" yoki "due" qator next=True.
+    """
+    now = (now or datetime.now(config.TZ)).astimezone(config.TZ)
+    out, has_next = [], False
+    for s in sorted(schedule, key=lambda x: x["time"]):
+        h, m = map(int, s["time"].split(":"))
+        at = now.replace(hour=h, minute=m, second=0, microsecond=0)
+        p = posts.get(s["time"]) or {}
+        status = p.get("status")
+        if not status:
+            if at > now:
+                status = "planned"
+            elif now <= at + GRACE:
+                status = "due"
+            else:
+                status = "missed"
+        row = {"time": s["time"], "kind": s["kind"], "status": status,
+               "preview": p.get("preview", ""), "link": p.get("link", ""), "next": False}
+        if status in ("planned", "due") and not has_next:
+            row["next"], has_next = True, True
+            row["minutes"] = max(0, int((at - now).total_seconds() // 60))
+        out.append(row)
+    return out
+
+
 def fmt_date(dt: datetime | None) -> str:
     if not dt:
         return "—"

@@ -341,6 +341,12 @@ class DB:
                 p.status = "failed"
                 s.commit()
 
+    def slot_posts(self, tenant_id: int, day: str) -> list[Post]:
+        """Kunning jadvaldagi postlari (har qanday holatda): panel vaqt chizig'i uchun."""
+        with self.session() as s:
+            return list(s.scalars(select(Post).where(Post.tenant_id == tenant_id, Post.day == day,
+                                                     Post.slot.is_not(None))))
+
     def posts(self, tenant_id: int, limit: int = 30) -> list[Post]:
         with self.session() as s:
             return list(s.scalars(select(Post).where(Post.tenant_id == tenant_id, Post.status == "done")

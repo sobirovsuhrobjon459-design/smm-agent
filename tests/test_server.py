@@ -286,3 +286,17 @@ def test_keep_awake_without_url_does_nothing():
     from agent.server import keep_awake
 
     keep_awake("", interval=0, get=lambda *a, **k: (_ for _ in ()).throw(AssertionError("chaqirilmasligi kerak")))
+
+
+def test_day_timeline_statuses():
+    sched = [{"time": "13:00", "kind": "post"}, {"time": "07:00", "kind": "post"},
+             {"time": "10:00", "kind": "test"}, {"time": "18:00", "kind": "test"}, {"time": "08:00", "kind": "post"}]
+    posts = {"07:00": {"status": "done", "preview": "Logarifm", "link": "https://t.me/k/1"},
+             "10:00": {"status": "failed", "preview": "", "link": ""}}
+    rows = schedule.day_timeline(sched, posts, at("12:30"))
+    assert [(r["time"], r["status"], r["next"]) for r in rows] == [
+        ("07:00", "done", False), ("08:00", "missed", False), ("10:00", "failed", False),
+        ("13:00", "planned", True), ("18:00", "planned", False)]
+    assert rows[0]["preview"] == "Logarifm" and rows[3]["minutes"] == 30
+    due = schedule.day_timeline(sched, posts, at("13:10"))
+    assert [(r["time"], r["status"], r["next"]) for r in due][3] == ("13:00", "due", True)

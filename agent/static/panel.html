@@ -5,141 +5,185 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SMM panel</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Unbounded:wght@600;700&display=swap" rel="stylesheet">
 <style>
+  /* "Daftar" uslubi: katakli varaq, to'q siyoh va bitta marjon rang */
   :root {
-    --bg: var(--tg-theme-secondary-bg-color, #f1f2f6);
-    --card: var(--tg-theme-section-bg-color, var(--tg-theme-bg-color, #ffffff));
-    --text: var(--tg-theme-text-color, #15181e);
-    --hint: var(--tg-theme-hint-color, #7d8592);
-    --link: var(--tg-theme-link-color, #2a7ee6);
-    --accent: var(--tg-theme-button-color, #2a7ee6);
-    --accent-text: var(--tg-theme-button-text-color, #ffffff);
-    --line: var(--tg-theme-section-separator-color, rgba(125, 133, 146, .18));
-    --danger: var(--tg-theme-destructive-text-color, #e0493e);
-    --ok: #2fa66a;
-    --warn: #e48a1b;
-    --radius: 14px;
+    --bg: #F5F6FA; --grid: #E6E9F2; --card: #FFFFFF; --ink: #141A2E; --text: #141A2E; --hint: #5B6378;
+    --line: #DCE0EA; --soft: #F1F3F8; --accent: #E8441F; --accent-dark: #B8320F; --accent-soft: #FFE9E3;
+    --link: #C73A18; --danger: #C62F2F; --ok: #1F7A4D; --ok-dot: #23A25E; --warn: #A35A00;
+    --radius: 16px; --nav: 72px;
   }
-  @media (prefers-color-scheme: dark) {
-    :root:not(.tg) { --bg: #0f1115; --card: #1a1d24; --text: #e9ecf1; --hint: #8d95a3; --line: rgba(255,255,255,.08); }
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; background: var(--bg); color: var(--text);
-    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-  body { padding: 0 0 calc(24px + env(safe-area-inset-bottom)); }
-  header { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 6px; }
-  header h1 { font-size: 19px; margin: 0; letter-spacing: -.01em; }
-  header p { margin: 2px 0 0; color: var(--hint); font-size: 13px; }
-  .icon-btn { border: 0; background: var(--card); color: var(--text); width: 38px; height: 38px; border-radius: 50%;
-    font-size: 18px; cursor: pointer; }
-  nav { position: sticky; top: 0; z-index: 5; display: flex; gap: 3px; overflow-x: auto; scrollbar-width: none;
-    margin: 8px 12px 4px; padding: 4px; background: var(--card); border-radius: 12px; }
-  nav::-webkit-scrollbar { display: none; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; color: var(--text); background-color: var(--bg);
+    background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 24px 24px; background-attachment: fixed;
+    font: 16px/1.45 Onest, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { padding: 0 0 calc(var(--nav) + 24px + env(safe-area-inset-bottom)); }
+  button, input, select, textarea { font: inherit; }
+  header { display: flex; align-items: center; gap: 12px; padding: 16px 16px 4px; max-width: 640px; margin: 0 auto; }
+  .ava { width: 44px; height: 44px; border-radius: 14px; background: var(--accent); color: #fff; flex: none;
+    display: flex; align-items: center; justify-content: center; font: 700 18px Unbounded, sans-serif; }
+  header .who { flex: 1; min-width: 0; }
+  header h1 { font-size: 18px; margin: 0; font-weight: 700; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header p { margin: 1px 0 0; color: var(--hint); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .icon-btn { border: 1px solid var(--line); background: var(--card); color: var(--ink); width: 44px; height: 44px;
+    border-radius: 14px; cursor: pointer; display: flex; align-items: center; justify-content: center; flex: none; }
+  svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* pastki menyu */
+  nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: grid; grid-template-columns: repeat(5, 1fr);
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); }
   nav[hidden] { display: none; }
-  nav button { flex: 1 0 auto; border: 0; background: none; color: var(--hint); padding: 8px 10px; border-radius: 9px;
-    font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; position: relative; white-space: nowrap; }
-  nav button[hidden] { display: none; }
-  .plan-card { border: 2px solid var(--line); border-radius: var(--radius); padding: 14px; cursor: pointer; background: var(--card); }
-  .plan-card.on { border-color: var(--accent); }
-  .plan-card .pn { font-weight: 700; font-size: 16px; }
-  .plan-card .pp { font-size: 22px; font-weight: 700; margin: 4px 0; letter-spacing: -.02em; }
-  .plan-card .pp small { font-size: 13px; color: var(--hint); font-weight: 500; }
-  .plan-card ul { margin: 6px 0 0; padding-left: 18px; color: var(--hint); font-size: 13px; }
+  nav button { border: 0; background: none; color: var(--hint); min-height: 56px; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 3px; font-size: 12px; font-weight: 600; cursor: pointer; position: relative; }
+  nav button.on { color: var(--accent); font-weight: 700; }
+  nav .dot { position: absolute; top: 4px; left: 50%; margin-left: 6px; min-width: 18px; height: 18px; padding: 0 5px;
+    border-radius: 9px; background: var(--accent); color: #fff; font-size: 11px; line-height: 18px; font-weight: 700; }
+
+  main { padding: 4px 16px; max-width: 640px; margin: 0 auto; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--hint); margin: 22px 2px 10px; font-weight: 700; }
+  .title { font: 700 24px/1.25 Unbounded, sans-serif; letter-spacing: -.01em; margin: 14px 0 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
+  .stack > * + * { margin-top: 10px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
-  .kv { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
-  .kv label { font-size: 12px; color: var(--hint); display: block; }
-  .kv input { width: 100% !important; text-align: left !important; }
-  select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
-  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; }
-  .banner { border-radius: var(--radius); padding: 12px 14px; margin-top: 10px; font-size: 14px; }
-  .banner.warn { background: rgba(228,138,27,.14); }
-  .banner.err { background: rgba(224,73,62,.12); }
-  .banner.ok { background: rgba(47,166,106,.12); }
-  .banner .btn { margin-top: 10px; }
-  label.f { display: block; font-weight: 600; font-size: 14px; margin: 12px 0 4px; }
-  label.f small { display: block; font-weight: 400; color: var(--hint); font-size: 12px; }
-  textarea { font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--line);
-    border-radius: 10px; padding: 9px 10px; width: 100%; min-height: 64px; resize: vertical; }
-  .hero { text-align: center; padding: 28px 8px 8px; }
-  .hero h2 { text-transform: none; letter-spacing: 0; color: var(--text); font-size: 20px; margin: 8px 0; }
-  .hero p { color: var(--hint); margin: 0 0 18px; }
-  ol.steps { text-align: left; padding-left: 22px; margin: 0 0 18px; }
-  ol.steps li { margin: 6px 0; }
-  nav button.on { background: var(--accent); color: var(--accent-text); }
-  nav .dot { position: absolute; top: 4px; right: 8px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
-    background: var(--warn); color: #fff; font-size: 10px; line-height: 16px; }
-  main { padding: 4px 12px; }
-  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--hint); margin: 18px 4px 8px; font-weight: 600; }
-  .card { background: var(--card); border-radius: var(--radius); padding: 14px; }
-  .stack > * + * { margin-top: 8px; }
-  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .stat .v { font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
-  .stat .k { color: var(--hint); font-size: 13px; }
-  .stat .s { color: var(--hint); font-size: 12px; margin-top: 2px; }
-  .btn { display: block; width: 100%; border: 0; border-radius: 12px; padding: 12px; font: inherit; font-weight: 600;
-    background: var(--accent); color: var(--accent-text); cursor: pointer; }
-  .btn.ghost { background: var(--card); color: var(--link); }
+  .stat .v { font: 700 26px Unbounded, sans-serif; letter-spacing: -.02em; }
+  .stat .k { color: var(--hint); font-size: 14px; margin-top: 2px; }
+  .stat .s { color: var(--hint); font-size: 13px; margin-top: 2px; }
+  .btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 48px; border: 0;
+    border-radius: 14px; padding: 12px; font-weight: 700; font-size: 16px; background: var(--accent); color: #fff; cursor: pointer; }
+  .btn.ghost { background: var(--card); color: var(--ink); border: 1px solid var(--line); }
+  .btn.line { background: transparent; color: inherit; border: 1px solid currentColor; }
   .btn:disabled { opacity: .5; }
   .row { display: flex; gap: 8px; }
   .row > * { flex: 1; }
-  .item { background: var(--card); border-radius: var(--radius); padding: 12px 14px; }
-  .meta { display: flex; align-items: center; gap: 8px; color: var(--hint); font-size: 12px; margin-bottom: 4px; flex-wrap: wrap; }
-  .badge { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 20px; background: var(--line); color: var(--text); }
-  .badge.ok { background: rgba(47,166,106,.15); color: var(--ok); }
-  .badge.warn { background: rgba(228,138,27,.15); color: var(--warn); }
-  .badge.err { background: rgba(224,73,62,.13); color: var(--danger); }
-  .badge.test { background: rgba(42,126,230,.14); color: var(--link); }
+  .item { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
+  .meta { display: flex; align-items: center; gap: 8px; color: var(--hint); font-size: 13px; margin-bottom: 6px; flex-wrap: wrap; }
+  .badge { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 99px; background: var(--soft); color: var(--ink); }
+  .badge.ok { background: #E3F4EA; color: var(--ok); }
+  .badge.warn { background: #FFF0D9; color: var(--warn); }
+  .badge.err { background: #FDE4E4; color: var(--danger); }
+  .badge.test { background: var(--accent-soft); color: var(--accent-dark); }
   .q { font-weight: 600; white-space: pre-wrap; word-break: break-word; }
-  .a { margin-top: 6px; padding-left: 10px; border-left: 3px solid var(--line); white-space: pre-wrap; word-break: break-word; }
+  .a { margin-top: 8px; padding: 10px 12px; background: var(--soft); border-radius: 12px; white-space: pre-wrap; word-break: break-word; font-size: 15px; }
   .clip { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-  .link { color: var(--link); background: none; border: 0; padding: 0; font: inherit; font-size: 13px; cursor: pointer; margin-top: 6px; }
-  .empty { color: var(--hint); text-align: center; padding: 22px 8px; }
-  .set { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; }
+  .link { color: var(--link); background: none; border: 0; padding: 10px 0 0; font-size: 15px; font-weight: 600; cursor: pointer; }
+  .empty { color: var(--hint); text-align: center; padding: 24px 8px; }
+  .set { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; }
   .set + .set { border-top: 1px solid var(--line); }
-  .set .t { font-weight: 600; }
-  .set .d { color: var(--hint); font-size: 13px; }
-  .switch { position: relative; width: 50px; height: 30px; flex: none; }
+  .set .t { font-weight: 700; }
+  .set .d { color: var(--hint); font-size: 14px; }
+  .switch { position: relative; width: 52px; height: 32px; flex: none; }
   .switch input { opacity: 0; width: 0; height: 0; }
-  .switch span { position: absolute; inset: 0; background: var(--line); border-radius: 30px; transition: .2s; cursor: pointer; }
-  .switch span::after { content: ""; position: absolute; width: 24px; height: 24px; left: 3px; top: 3px; background: #fff;
+  .switch span { position: absolute; inset: 0; background: var(--line); border-radius: 32px; transition: .2s; cursor: pointer; }
+  .switch span::after { content: ""; position: absolute; width: 26px; height: 26px; left: 3px; top: 3px; background: #fff;
     border-radius: 50%; transition: .2s; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
-  .switch input:checked + span { background: var(--ok); }
+  .switch input:checked + span { background: var(--accent); }
   .switch input:checked + span::after { transform: translateX(20px); }
-  input[type=number], input[type=text] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
-    border-radius: 10px; padding: 9px 10px; width: 100%; }
-  input[type=number] { width: 90px; text-align: center; }
+  input[type=number], input[type=text], select, textarea { color: var(--text); background: var(--card); border: 1px solid var(--line);
+    border-radius: 12px; padding: 11px 12px; width: 100%; font-size: 16px; }
+  input[type=number] { width: 96px; text-align: center; }
+  input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  textarea { min-height: 72px; resize: vertical; }
   .slot { display: flex; align-items: center; gap: 8px; }
-  input.time { font: inherit; font-weight: 600; color: var(--text); background: var(--bg); border: 1px solid var(--line);
-    border-radius: 10px; padding: 8px; width: 96px; flex: none; }
-  .seg { display: flex; flex: 1; background: var(--bg); border-radius: 10px; padding: 3px; gap: 3px; min-width: 0; }
-  .seg button { flex: 1; border: 0; background: none; color: var(--hint); border-radius: 8px; padding: 7px 4px;
-    font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-  .seg button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
-  .del { border: 0; background: none; color: var(--danger); font-size: 16px; width: 32px; height: 36px; flex: none; cursor: pointer; }
-  .note { color: var(--hint); font-size: 13px; margin: 8px 4px 0; }
+  input.time { font-weight: 700; color: var(--text); background: var(--card); border: 1px solid var(--line);
+    border-radius: 12px; padding: 10px 8px; width: 124px; flex: none; font-size: 16px; }
+  a { color: var(--link); font-weight: 600; text-decoration: none; }
+  .seg { display: flex; flex: 1; background: var(--soft); border-radius: 12px; padding: 4px; gap: 4px; min-width: 0; }
+  .seg button { flex: 1; border: 0; background: none; color: var(--hint); border-radius: 9px; min-height: 40px; padding: 6px 4px;
+    font-size: 14px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+  .seg button.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(20,26,46,.14); }
+  .del { border: 0; background: none; color: var(--danger); font-size: 18px; width: 44px; height: 44px; flex: none; cursor: pointer; }
+  .note { color: var(--hint); font-size: 14px; margin: 10px 2px 0; }
   .note.err { color: var(--danger); }
-  #toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translate(-50%, 30px);
-    background: #222; color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; opacity: 0;
+  .banner { border-radius: var(--radius); padding: 14px 16px; margin-top: 12px; font-size: 15px; border: 1px solid var(--line); background: var(--card); }
+  .banner.warn { background: #FFF6E8; border-color: #F3D9AE; }
+  .banner.err { background: #FDECEC; border-color: #F2C4C4; }
+  .banner .btn { margin-top: 12px; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 99px; background: var(--card);
+    border: 1px solid var(--line); font-size: 13px; font-weight: 700; color: var(--ok); margin-top: 12px; text-decoration: none; }
+  .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--ok-dot); }
+  .pill.err { color: var(--danger); } .pill.err i { background: var(--danger); }
+  label.f { display: block; font-weight: 700; font-size: 15px; margin: 14px 0 6px; }
+  label.f small { display: block; font-weight: 400; color: var(--hint); font-size: 13px; }
+  .plan-card { border: 2px solid var(--line); border-radius: var(--radius); padding: 16px; cursor: pointer; background: var(--card); }
+  .plan-card.on { border-color: var(--accent); }
+  .plan-card .pn { font-weight: 700; font-size: 17px; }
+  .plan-card .pp { font: 700 22px Unbounded, sans-serif; margin: 6px 0; letter-spacing: -.02em; }
+  .plan-card .pp small { font: 500 14px Onest, sans-serif; color: var(--hint); }
+  .plan-card ul { margin: 6px 0 0; padding-left: 18px; color: var(--hint); font-size: 14px; }
+  .kv { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  .kv label { font-size: 13px; color: var(--hint); display: block; margin-bottom: 4px; }
+  .kv input { width: 100% !important; text-align: left !important; }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 13px; word-break: break-all; }
+  .hero { text-align: center; padding: 28px 16px 16px; }
+  .hero h2 { text-transform: none; letter-spacing: 0; color: var(--text); font: 700 20px Unbounded, sans-serif; margin: 10px 0; }
+  .hero p { color: var(--hint); margin: 0 0 18px; }
+  ol.steps { text-align: left; padding-left: 22px; margin: 0 0 18px; }
+  ol.steps li { margin: 8px 0; }
+
+  /* Bugun: vaqt chizig'i */
+  .bars { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+  .bars .segs { flex: 1; display: grid; gap: 4px; }
+  .bars .segs i { height: 8px; border-radius: 4px; background: var(--line); }
+  .bars .segs i.done { background: var(--ink); } .bars .segs i.next { background: var(--accent); }
+  .bars b { font-size: 14px; font-variant-numeric: tabular-nums; }
+  .tl { position: relative; margin-top: 16px; }
+  .tl::before { content: ""; position: absolute; left: 63px; top: 18px; bottom: 18px; width: 2px; background: var(--line); }
+  .tl-row { display: flex; align-items: flex-start; gap: 12px; position: relative; }
+  .tl-row + .tl-row { margin-top: 10px; }
+  .tl-time { width: 44px; flex: none; padding-top: 18px; font-weight: 600; font-size: 15px; color: var(--hint); font-variant-numeric: tabular-nums; }
+  .tl-dot { width: 14px; height: 14px; border-radius: 50%; flex: none; margin-top: 21px; background: var(--ink); border: 3px solid var(--bg); box-sizing: content-box; margin-left: -3px; }
+  .tl-dot.wait { background: var(--card); border: 3px solid #C3C9D8; width: 8px; height: 8px; margin-left: 0; }
+  .tl-dot.bad { background: var(--danger); }
+  .tl-dot.next { background: var(--accent); box-shadow: 0 0 0 4px rgba(232,68,31,.18); }
+  .tl-card { flex: 1; min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }
+  .tl-card.plan { background: transparent; border-style: dashed; border-color: #C3C9D8; }
+  .tl-card .k { font-size: 12px; font-weight: 700; color: var(--hint); letter-spacing: .03em; text-transform: uppercase; }
+  .tl-card .k.bad { color: var(--danger); }
+  .tl-card .p { font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tl-card .p.muted { color: var(--hint); }
+  .tl-row.next .tl-time { color: var(--accent); font-weight: 700; }
+  .tl-card.next { background: var(--ink); color: #fff; border-color: var(--ink); padding: 12px; }
+  .tl-card.next .k { color: #FFB4A1; }
+  .tl-card.next .row { margin-top: 12px; }
+  .tl-card.next .btn { min-height: 44px; font-size: 15px; padding: 8px 6px; white-space: nowrap; }
+  .tl-card.next .when { font-size: 17px; font-weight: 700; margin-top: 2px; }
+  .tl-card.next .btn.line { border-color: #3A4260; color: #fff; }
+  .tl-card a, .tl-card button.open { color: var(--link); font-size: 14px; font-weight: 600; background: none; border: 0; padding: 4px 0 0; cursor: pointer; }
+  .waitcard .head { display: flex; align-items: center; justify-content: space-between; }
+  .waitcard .head b { font-size: 17px; }
+  .count { min-width: 28px; height: 28px; padding: 0 9px; border-radius: 99px; background: var(--accent-soft); color: var(--accent-dark);
+    font-weight: 700; font-size: 14px; display: inline-flex; align-items: center; justify-content: center; }
+  .menu a { display: flex; align-items: center; gap: 14px; padding: 14px 4px; color: var(--ink); text-decoration: none; font-weight: 700; min-height: 56px; }
+  .menu a + a { border-top: 1px solid var(--line); }
+  .menu a small { display: block; font-weight: 400; color: var(--hint); font-size: 14px; }
+  .menu a .ic { width: 40px; height: 40px; border-radius: 12px; background: var(--soft); display: flex; align-items: center; justify-content: center; flex: none; }
+  .menu a .go { margin-left: auto; color: var(--hint); }
+
+  #toast { position: fixed; left: 50%; bottom: calc(var(--nav) + 20px + env(safe-area-inset-bottom)); transform: translate(-50%, 30px);
+    background: var(--ink); color: #fff; padding: 12px 18px; border-radius: 14px; font-size: 15px; opacity: 0; z-index: 20;
     transition: .25s; pointer-events: none; max-width: calc(100% - 32px); text-align: center; }
-  #toast.on { opacity: .95; transform: translate(-50%, 0); }
-  .loading { text-align: center; color: var(--hint); padding: 60px 16px; }
+  #toast.on { opacity: 1; transform: translate(-50%, 0); }
+  .loading { text-align: center; color: var(--hint); padding: 72px 16px; }
 </style>
 </head>
 <body>
 <header>
-  <div><h1>Boshqaruv paneli</h1><p id="sub">SMM agent</p></div>
-  <button class="icon-btn" id="refresh" aria-label="Yangilash">↻</button>
+  <div class="ava" id="ava">S</div>
+  <div class="who"><h1 id="name">Boshqaruv paneli</h1><p id="sub">SMM agent</p></div>
+  <button class="icon-btn" id="refresh" aria-label="Yangilash"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg></button>
 </header>
-<nav id="tabs" hidden>
-  <button data-tab="today" class="on">Bugun</button>
-  <button data-tab="posts">Postlar</button>
-  <button data-tab="replies">Izohlar</button>
-  <button data-tab="brand">Brend</button>
-  <button data-tab="settings">Jadval</button>
-  <button data-tab="billing">Obuna</button>
-  <button data-tab="admin" hidden>Admin</button>
+<main id="main"><div class="loading">Yuklanmoqda…</div></main>
+<nav id="tabs" hidden aria-label="Bo'limlar">
+  <button data-tab="today" class="on"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Bugun</button>
+  <button data-tab="posts"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>Postlar</button>
+  <button data-tab="replies"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4.2A8 8 0 1 1 20 12z"/></svg>Izohlar</button>
+  <button data-tab="settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Jadval</button>
+  <button data-tab="more"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>Ko'proq</button>
 </nav>
-<main id="main"><div class="loading">Yuklanmoqda…<br><small>Server uxlab qolgan bo'lsa, 1 daqiqagacha kutish mumkin</small></div></main>
 <div id="toast"></div>
 
 <script>
@@ -150,6 +194,7 @@
     document.documentElement.classList.add("tg");
     tg.ready();
     tg.expand();
+    try { tg.setHeaderColor("#F5F6FA"); tg.setBackgroundColor("#F5F6FA"); tg.setBottomBarColor("#FFFFFF"); } catch (e) { /* eski Telegram */ }
   }
   var state = null;
   var tab = "today";
@@ -258,45 +303,125 @@
     if (tn.status === "setup") {
       out.push(h("div", { class: "banner warn" }, h("b", null, "Brend anketasini to'ldiring. "),
         "Shundan keyin bepul sinov boshlanadi va postlar chiqa boshlaydi.",
-        h("button", { class: "btn", onclick: function () { go("brand"); } }, "📝 Anketani ochish")));
+        h("button", { class: "btn", onclick: function () { go("brand"); } }, "Anketani ochish")));
     } else if (tn.status === "expired" || tn.status === "removed") {
       out.push(tn.status === "removed"
         ? h("div", { class: "banner err" }, "⛔ Bot kanaldan chiqarilgan yoki adminlikdan olingan. Qayta admin qiling.")
         : h("div", { class: "banner err" }, "⛔ Obuna muddati tugagan (" + tn.until + "). Postlar to'xtatildi.",
-          h("button", { class: "btn", onclick: function () { go("billing"); } }, "💳 Obunani yangilash")));
-    } else if (tn.status === "trial") {
-      out.push(h("div", { class: "banner ok" }, "🎁 Bepul sinov: " + tn.until + "gacha. ",
-        h("a", { href: "#", onclick: function (e) { e.preventDefault(); go("billing"); } }, "Tariflar →")));
+          h("button", { class: "btn", onclick: function () { go("billing"); } }, "Obunani yangilash")));
     }
     if (!tn.group && tn.status !== "removed") {
       out.push(h("div", { class: "banner warn" }, h("b", null, "Izohlarga javob o'chiq. "),
         "Kanalga muhokama guruhi ulang (Kanal → Tahrirlash → Muhokama) va botni o'sha guruhga qo'shing.",
         state.group_link ? h("button", { class: "btn ghost", onclick: function () { openLink(state.group_link); } },
-          "💬 Botni guruhga qo'shish") : null));
+          "Botni guruhga qo'shish") : null));
     }
     return out;
   }
 
+  var SVG = "http://www.w3.org/2000/svg";
+  function icon(paths) {
+    var el = document.createElementNS(SVG, "svg");
+    el.setAttribute("viewBox", "0 0 24 24"); el.setAttribute("class", "i"); el.setAttribute("aria-hidden", "true");
+    paths.forEach(function (d) {
+      var p = document.createElementNS(SVG, "path"); p.setAttribute("d", d); el.appendChild(p);
+    });
+    return el;
+  }
+
+  function untilText(min) {
+    if (min <= 0) return "hozir chiqadi";
+    var hh = Math.floor(min / 60), mm = min % 60;
+    return (hh ? hh + " soat " : "") + (mm || !hh ? mm + " daqiqa" : "") + "dan keyin";
+  }
+
+  function statusPill() {
+    var tn = state.tenant;
+    if (tn.status === "trial") return h("a", { class: "pill", href: "#", onclick: function (e) { e.preventDefault(); go("billing"); } },
+      h("i"), "Bepul sinov · " + tn.until + "gacha");
+    if (tn.status === "active") return h("a", { class: "pill", href: "#", onclick: function (e) { e.preventDefault(); go("billing"); } },
+      h("i"), (state.billing.plan.name || "Obuna") + " · " + tn.until + "gacha");
+    return null;
+  }
+
+  var KIND = { post: "Post", test: "Test" };
+  var TL_STATUS = { done: "chiqdi", pending: "yozilmoqda", failed: "chiqmadi", missed: "chiqmadi", due: "hozir chiqadi", planned: "rejada" };
+
+  function tlRow(r) {
+    var label = (KIND[r.kind] || r.kind) + " · " + (r.next ? "keyingi" : TL_STATUS[r.status] || r.status);
+    var bad = r.status === "failed" || r.status === "missed";
+    var dot = r.next ? "next" : r.status === "done" ? "" : bad ? "bad" : "wait";
+    var card;
+    if (r.next) {
+      card = h("div", { class: "tl-card next" },
+        h("div", { class: "k" }, label),
+        h("div", { class: "when" }, untilText(r.minutes)),
+        h("div", { class: "row" },
+          h("button", { class: "btn", onclick: function () { postNow(r.kind); } }, "Hozir chiqarish"),
+          h("button", { class: "btn line", onclick: function () { postNow(r.kind === "test" ? "post" : "test"); } },
+            r.kind === "test" ? "Post chiqarish" : "Test chiqarish")));
+    } else {
+      card = h("div", { class: "tl-card" + (r.status === "planned" || r.status === "due" ? " plan" : "") },
+        h("div", { class: "k" + (bad ? " bad" : "") }, label),
+        h("div", { class: "p" + (r.preview ? "" : " muted") }, r.preview || (r.status === "done" ? "Kanalga chiqdi" :
+          bad ? "Bu vaqtdagi post chiqmadi" : "Mavzuni agent tanlaydi")),
+        r.link ? h("button", { class: "open", onclick: function () { openLink(r.link); } }, "Kanalda ochish →") : null);
+    }
+    return h("div", { class: "tl-row" + (r.next ? " next" : "") },
+      h("div", { class: "tl-time" }, r.time), h("div", { class: "tl-dot " + dot }), card);
+  }
+
   function viewToday() {
-    var t = state.today, r = t.replies, s = state.settings;
+    var t = state.today, r = t.replies, s = state.settings, tl = t.timeline || [];
     var answered = (r.replied || 0) + (r.escalated || 0);
+    var done = tl.filter(function (x) { return x.status === "done"; }).length;
+    var segs = h("div", { class: "segs", style: "grid-template-columns:repeat(" + Math.max(tl.length, 1) + ",1fr)" },
+      tl.map(function (x) { return h("i", { class: x.status === "done" ? "done" : x.next ? "next" : "" }); }));
+    var waiting = state.waiting;
     return [
+      statusPill(),
       banners(),
-      h("h2", null, "Bugun"),
-      h("div", { class: "grid" },
-        stat(t.posts + "/" + t.posts_planned, "Kanalga chiqqan postlar"),
-        stat(t.next_post ? t.next_post.split(" ")[1] : "—", "Keyingi post",
-          t.next_post ? t.next_post.split(" ")[0] : "avtomatik postlar o'chirilgan"),
-        stat(String(answered), "Izohlarga javob", "Claude'ga yuborildi: " + (r.total || 0) + "/" + s.reply_limit),
-        stat(String(state.waiting.length), "Sizni kutayotgan savollar")),
-      h("h2", null, "Hozir chiqarish"),
-      h("div", { class: "row" },
-        h("button", { class: "btn", onclick: function () { postNow("post"); } }, "📝 Post"),
-        h("button", { class: "btn", onclick: function () { postNow("test"); } }, "🧮 Test")),
-      h("h2", null, "Sizning javobingizni kutmoqda"),
-      state.waiting.length
-        ? h("div", { class: "stack" }, state.waiting.map(replyItem))
-        : h("div", { class: "card empty" }, "Hozircha yo'q 👌")
+      tl.length ? [
+        h("div", { class: "title" }, "Bugun " + tl.length + " ta chiqish"),
+        h("div", { class: "bars" }, segs, h("b", null, done + "/" + tl.length + " chiqdi")),
+        h("div", { class: "tl" }, tl.map(tlRow))
+      ] : [
+        h("div", { class: "title" }, "Avtomatik postlar o'chiq"),
+        h("div", { class: "card", style: "margin-top:14px" },
+          h("div", { style: "color:var(--hint);font-size:15px" }, "Jadval bo'yicha post chiqmaydi. Qo'lda chiqarish yoki jadvalni yoqish mumkin."),
+          h("div", { class: "row", style: "margin-top:12px" },
+            h("button", { class: "btn", onclick: function () { postNow("post"); } }, "Post chiqarish"),
+            h("button", { class: "btn ghost", onclick: function () { postNow("test"); } }, "Test chiqarish")),
+          h("button", { class: "link", onclick: function () { go("settings"); } }, "Jadvalni sozlash →"))
+      ],
+      h("div", { class: "card waitcard stack", style: "margin-top:16px" },
+        h("div", { class: "head" }, h("b", null, "Sizni kutmoqda"), h("span", { class: "count" }, String(waiting.length))),
+        waiting.length ? waiting.slice(0, 3).map(function (w) {
+          return h("div", null,
+            h("div", { style: "font-size:15px" }, h("span", { style: "color:var(--hint)" }, (w.user || "O'quvchi") + ": "), w.comment || "(rasm)"),
+            w.link ? h("button", { class: "btn ghost", style: "margin-top:10px", onclick: function () { openLink(w.link); } }, "Javob berish") : null);
+        }) : h("div", { style: "color:var(--hint);font-size:15px" }, "Hozircha savol yo'q. Bot qolganlariga o'zi javob berdi."),
+        waiting.length > 3 ? h("button", { class: "link", onclick: function () { go("replies"); } }, "Hammasi (" + waiting.length + ") →") : null),
+      h("div", { class: "grid", style: "margin-top:10px" },
+        stat(String(answered), "Izohga javob", "bot bugun yozdi"),
+        stat((r.total || 0) + "/" + s.reply_limit, "Claude limiti", "bugungi izohlar"))
+    ];
+  }
+
+  function viewMore() {
+    var items = [
+      ["brand", "Brend", "Fan, auditoriya, uslub va namuna postlar", ["M12 20h9", "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"]],
+      ["billing", "Obuna", state.tenant.until ? state.tenant.until + "gacha · tariflar va to'lov" : "Tariflar va to'lov", ["M3 6h18v12H3z", "M3 10h18", "M7 15h3"]]
+    ];
+    if (state.is_admin) items.push(["admin", "Admin", "Platforma: foydalanuvchilar, tariflar, Payme", ["M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"]]);
+    return [
+      h("div", { class: "title" }, "Ko'proq"),
+      h("div", { class: "card menu", style: "margin-top:14px;padding:4px 14px" }, items.map(function (it) {
+        return h("a", { href: "#" + it[0], onclick: function (e) { e.preventDefault(); go(it[0]); } },
+          h("span", { class: "ic" }, icon(it[3])), h("span", null, it[1], h("small", null, it[2])),
+          h("span", { class: "go", "aria-hidden": "true" }, "›"));
+      })),
+      state.channel ? h("button", { class: "btn ghost", style: "margin-top:12px", onclick: function () { openLink(state.channel); } }, "Kanalni ochish") : null
     ];
   }
 
@@ -355,8 +480,8 @@
         time.addEventListener("change", function () { slot.time = time.value; });
         box.appendChild(h("div", { class: "slot" }, time,
           h("div", { class: "seg" },
-            h("button", { class: slot.kind === "post" ? "on" : "", onclick: function () { slot.kind = "post"; draw(); } }, "📝 Post"),
-            h("button", { class: slot.kind === "test" ? "on" : "", onclick: function () { slot.kind = "test"; draw(); } }, "🧮 Test")),
+            h("button", { class: slot.kind === "post" ? "on" : "", onclick: function () { slot.kind = "post"; draw(); } }, "Post"),
+            h("button", { class: slot.kind === "test" ? "on" : "", onclick: function () { slot.kind = "test"; draw(); } }, "Test")),
           h("button", { class: "del", "aria-label": "O'chirish", onclick: function () { sched.splice(i, 1); draw(); } }, "✕")));
       });
       if (!sched.length) box.appendChild(h("div", { class: "empty" }, "Jadval bo'sh: avtomatik post chiqmaydi"));
@@ -472,7 +597,7 @@
 
   function viewOnboarding() {
     return h("div", { class: "card hero" },
-      h("div", { style: "font-size:44px" }, "👋"),
+      h("div", { class: "ava", style: "margin:0 auto;width:56px;height:56px;font-size:22px" }, "S"),
       h("h2", null, "Kanalingizni ulang"),
       h("p", null, "Men jadval bo'yicha post va testlar chiqaraman, izohlardagi savollarga javob beraman."),
       h("ol", { class: "steps" },
@@ -480,7 +605,7 @@
         h("li", null, "Brend anketasini to'ldiring (2 daqiqa)."),
         h("li", null, "Tamom: 7 kunlik bepul sinov boshlanadi.")),
       state.channel_link ? h("button", { class: "btn", onclick: function () { openLink(state.channel_link); } },
-        "➕ Kanalga qo'shish") : null,
+        "Kanalga qo'shish") : null,
       h("button", { class: "btn ghost", style: "margin-top:8px", onclick: load }, "Qo'shdim, yangilash"));
   }
 
@@ -646,7 +771,14 @@
   }
 
   var VIEWS = { today: viewToday, posts: viewPosts, replies: viewReplies, brand: viewBrand, settings: viewSettings,
-    billing: viewBilling, admin: viewAdmin };
+    billing: viewBilling, admin: viewAdmin, more: viewMore };
+  var NAV_OF = { brand: "more", billing: "more", admin: "more" };
+  var MONTHS = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"];
+  var DAYS = ["Yakshanba", "Dushanba", "Seshanba", "Chorshanba", "Payshanba", "Juma", "Shanba"];
+  function todayText() {
+    var d = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Tashkent" }));
+    return DAYS[d.getDay()] + ", " + d.getDate() + "-" + MONTHS[d.getMonth()];
+  }
 
   function go(name) {
     tab = name;
@@ -659,23 +791,29 @@
     var nav = document.getElementById("tabs");
     if (state.onboarding) {
       nav.hidden = true;
-      document.getElementById("sub").textContent = "SMM agent";
+      document.getElementById("name").textContent = "SMM agent";
+      document.getElementById("sub").textContent = todayText();
       main.appendChild(viewOnboarding());
       return;
     }
     nav.hidden = false;
-    nav.querySelector('[data-tab="admin"]').hidden = !state.is_admin;
-    document.getElementById("sub").textContent = state.tenant.title + " · " + state.tenant.ref;
+    var title = state.tenant.title || state.tenant.ref || "Kanal";
+    document.getElementById("name").textContent = title;
+    document.getElementById("ava").textContent = title.replace(/^[^A-Za-z0-9\u0400-\u04FF]+/, "").charAt(0).toUpperCase() || "S";
+    document.getElementById("sub").textContent = todayText();
     var nodes = VIEWS[tab]();
     (Array.isArray(nodes) ? nodes : [nodes]).forEach(function add(n) {
       if (Array.isArray(n)) n.forEach(add); else if (n) main.appendChild(n);
     });
     var waiting = state.waiting.length;
+    var active = NAV_OF[tab] || tab;
     Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) {
-      b.classList.toggle("on", b.getAttribute("data-tab") === tab);
+      var on = b.getAttribute("data-tab") === active;
+      b.classList.toggle("on", on);
+      if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
       var old = b.querySelector(".dot");
       if (old) old.remove();
-      if (b.getAttribute("data-tab") === "today" && waiting) b.appendChild(h("span", { class: "dot" }, String(waiting)));
+      if (b.getAttribute("data-tab") === "replies" && waiting) b.appendChild(h("span", { class: "dot" }, String(waiting)));
     });
   }
 

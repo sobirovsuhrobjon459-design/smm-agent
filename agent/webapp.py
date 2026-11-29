@@ -81,6 +81,7 @@ class Panel:
                 "posts_planned": len(cfg["schedule"]) if cfg["auto_posts"] else 0,
                 "next_post": schedule.next_post_time(cfg["schedule"]) if on else None,
                 "replies": counts,
+                "timeline": self._timeline(t, cfg) if on else [],
             },
             "posts": [{"date": p.day, "kind": p.kind, "auto": p.auto, "preview": p.preview,
                        "link": t.link(p.mids[0]) if p.mids else ""} for p in posts],
@@ -92,6 +93,15 @@ class Panel:
             "is_admin": is_admin,
             "billing": self.billing_info(t),
         }
+
+    def _timeline(self, t: Tenant, cfg: dict) -> list[dict]:
+        try:
+            rows = self.db.slot_posts(t.id, local_day())
+        except Exception:
+            rows = []
+        posts = {p.slot: {"status": p.status, "preview": p.preview,
+                          "link": t.link(p.mids[0]) if p.mids else ""} for p in rows}
+        return schedule.day_timeline(cfg["schedule"], posts)
 
     def billing_info(self, t: Tenant) -> dict:
         lim = billing.limits(self.db, t)
