@@ -29,3 +29,15 @@ services:
         sync: false
       - key: HISTORY_URL
         value: https://raw.githubusercontent.com/sobirovsuhrobjon459-design/smm-agent/main/data/history.jsonl
+      - key: DATABASE_URL     # izohlar jurnali va post tarixi (pastdagi bazadan avtomatik olinadi)
+        fromDatabase:
+          name: smm-agent-db
+          property: connectionString
+
+databases:
+  - name: smm-agent-db
+    plan: free              # bepul baza 30 kundan keyin tugaydi: yangisini yaratish kifoya (jurnal yo'qoladi, boshqasi ishlayveradi)
+    region: frankfurt
+    databaseName: smm
+    user: smm
+    ipAllowList: []         # faqat Render ichidan (server) ulanadi

@@ -55,13 +55,11 @@ Bot chatidagi **Panel** tugmasi Telegram ichida panelni ochadi. Panel faqat sizg
 Sozlamalar bot chatidagi **qadalgan xabarda** saqlanadi: baza kerak emas va server uxlasa ham yo'qolmaydi.
 Bu xabarni o'chirmang va pindan olmang. GitHub Actions har 15 daqiqada shu jadvalni tekshiradi va vaqti kelgan postni chiqaradi.
 
-Izohlar tarixi ham saqlanib qolishi uchun bepul **Neon** bazasini ulang (ixtiyoriy):
-1. [neon.tech](https://neon.tech) → ro'yxatdan o'ting → **New project** (region: Frankfurt).
-2. **Connect** → *Connection string* ni nusxalang (`postgresql://...` bilan boshlanadi).
-3. Render → smm-agent → **Environment** → `DATABASE_URL` = shu qator → Save.
-4. GitHub → Secrets → `DATABASE_URL` = xuddi shu qator (avtomatik postlar ham bazaga yozilsin).
-
-Baza ulanmasa ham hammasi ishlaydi, faqat bepul server uxlab qolganda paneldagi izohlar jurnali tozalanadi.
+Izohlar jurnali va post tarixi Render'dagi bepul PostgreSQL bazasida (`smm-agent-db`) saqlanadi.
+Blueprint uni server bilan birga yaratadi va `DATABASE_URL` ni o'zi ulaydi.
+Bepul Render bazasi **30 kundan keyin tugaydi**: Render → New → Postgres (Free) bilan yangisini yarating va
+smm-agent → Environment → `DATABASE_URL` ga uning *Internal Database URL* ini qo'ying. Faqat izohlar jurnali yo'qoladi,
+postlar, sozlamalar va bot ishlayveradi. Baza umuman bo'lmasa ham hammasi ishlaydi.
 
 ## Sozlash
 
@@ -83,7 +81,8 @@ Botni shu **guruhga qo'shing va admin qiling**. Shunda bot izohlarni ko'radi va 
 | `TELEGRAM_ADMIN_ID` | 1-qadamdagi raqam |
 
 **5. Render serveri** (izohlar va buyruqlar uchun). [render.com](https://render.com) → **New → Blueprint** → shu repo'ni tanlang.
-Render `render.yaml` ni o'qiydi va 4 ta qiymatni so'raydi: 4-qadamdagi bilan bir xil.
+Render `render.yaml` ni o'qiydi: server va bazani yaratadi, 4 ta qiymatni so'raydi (4-qadamdagi bilan bir xil).
+Render bitta akkauntga bitta bepul baza beradi: akkauntda boshqa bepul baza bo'lsa, smm-agent uchun alohida akkaunt oching.
 Server ishga tushgach, webhook'ni o'zi o'rnatadi. Botga `/holat` yozing: hammasi ✅ bo'lishi kerak.
 
 - **Bepul tarif:** server 15 daqiqa jim tursa uxlaydi. Shunda keyingi birinchi izohga javob ~1 daqiqada keladi, keyingilari darhol.
@@ -119,5 +118,5 @@ Post vaqtlari, soni va turi: panel → Sozlamalar → Post jadvali.
 ## Keyingi bosqichlar
 - [x] Kuniga 4 ta avtomatik post (post + test)
 - [x] Izohlarga darhol javob (rasmli izohlar ham)
-- [x] Boshqaruv paneli (Telegram Mini App) va Neon bazasi
+- [x] Boshqaruv paneli (Telegram Mini App) va Render bazasi
 - [ ] Instagram'ga avtomatik joylash (Graph API)

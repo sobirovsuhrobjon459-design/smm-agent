@@ -69,7 +69,12 @@ class Panel:
         cfg = self.cfg.get()
         posts = history.entries()
         today = history.today()
-        replies = self.db.replies(50)
+        db_error = self.db.error
+        try:
+            replies, counts = self.db.replies(50), self.db.replies_today()
+        except Exception as e:  # baza o'chgan yoki muddati tugagan bo'lsa ham panel ochilsin
+            replies, counts = [], {"total": 0, "replied": 0, "silent": 0, "escalated": 0, "error": 0}
+            db_error = "Bazaga ulanib bo'lmadi: " + (str(e).splitlines()[0][:150] if str(e) else type(e).__name__)
         on = cfg["auto_posts"] and cfg["schedule"]
         return {
             "settings": cfg,
@@ -77,12 +82,12 @@ class Panel:
                 "posts": sum(1 for e in posts if e.get("date") == today and e.get("mids")),
                 "posts_planned": len(cfg["schedule"]) if cfg["auto_posts"] else 0,
                 "next_post": next_post_time(cfg["schedule"]) if on else None,
-                "replies": self.db.replies_today(),
+                "replies": counts,
             },
             "posts": [_post_view(e) for e in reversed(posts[-30:])],
             "replies": replies,
             "waiting": [r for r in replies if r.get("status") == "escalated" and r.get("day") == today],
-            "db": {"persistent": self.db.persistent, "error": self.db.error},
+            "db": {"persistent": self.db.persistent, "error": db_error},
             "channel": config.channel_link(0).rsplit("/", 1)[0] if config.channel_link(0) else "",
         }
 

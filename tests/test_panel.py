@@ -201,6 +201,29 @@ def test_panel_summary_and_actions():
     assert panel.handle("GET", "/api/summary", None)[1]["today"]["posts_planned"] == 1
 
 
+class DeadDB(store.MemoryStore):
+    """Muddati tugagan yoki o'chgan baza."""
+    persistent = True
+
+    def _boom(self, *a, **k):
+        raise ConnectionError("could not connect to server")
+
+    replies = replies_today = log_reply = _boom
+
+
+def test_dead_database_does_not_break_panel_or_replies():
+    db = DeadDB()
+    code, s = webapp.Panel(Bot(), ThreadPoolExecutor(1), db=db).handle("GET", "/api/summary", None)
+    assert code == 200 and s["replies"] == [] and "could not connect" in s["db"]["error"]
+    tg, ai = FakeTG(), FakeAI()
+    c = comments.Commenter(tg, ADMIN, "@kanal", 42, ai=ai, db=db)
+    root = {"message_id": 10, "chat": {"id": -1, "type": "supergroup"}, "is_automatic_forward": True,
+            "sender_chat": {"username": "kanal"}, "text": "Masala"}
+    msg = {"message_id": 20, "chat": {"id": -1, "type": "supergroup"}, "from": {"id": 5}, "text": "savol bor",
+           "reply_to_message": root}
+    assert c.handle(msg) == "replied"
+
+
 def test_replies_off_and_limit_come_from_panel_settings():
     db, cfg = store.get(), settings.get()
     tg, ai = FakeTG(), FakeAI()

@@ -99,7 +99,11 @@ class Commenter:
     # --- xarajat chegaralari ---
     def _allow(self, user_id: int, limit: int) -> bool:
         now = self.clock()
-        used = self.db.replies_today()["total"]  # bugun Claude'ga yuborilgan izohlar (bazada saqlanadi)
+        try:
+            used = self.db.replies_today()["total"]  # bugun Claude'ga yuborilgan izohlar (bazada saqlanadi)
+        except Exception:
+            log.exception("Bazadan bugungi hisob o'qilmadi")  # baza ishlamasa ham bot javob beraveradi
+            used = 0
         with self.lock:
             if used >= limit:
                 warn = self.warned_day != history.today()
