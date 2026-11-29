@@ -66,6 +66,22 @@ def auto_plan() -> list[str]:
     return plan or ["post", "test", "post", "test"]
 
 
+# .github/workflows/autopost.yml dagi cron vaqtlari (Toshkent): panelda "keyingi post" uchun.
+AUTO_TIMES = [(8, 5), (13, 5), (17, 5), (21, 5)]
+
+
+def database_url() -> str:
+    """Postgres (masalan, Neon) manzili: panel sozlamalari va izohlar tarixi shu yerda saqlanadi."""
+    return _env("DATABASE_URL")
+
+
+def channel_link(mid: int) -> str:
+    ch = _env("TELEGRAM_CHANNEL_ID")
+    if ch.startswith("@"):
+        return f"https://t.me/{ch[1:]}/{mid}"
+    return f"https://t.me/c/{ch.removeprefix('-100')}/{mid}" if ch else ""
+
+
 def history_url() -> str:
     """Serverda: GitHub'dagi post tarixi (avtomatik postlar mazmunini izohlarga javobda bilish uchun)."""
     return _env("HISTORY_URL")

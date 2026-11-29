@@ -14,7 +14,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import config
+from . import config, store, webapp
 from .bot import make_bot
 from .comments import Commenter
 
@@ -62,38 +62,73 @@ class App:
             self.bot.notify(f"⚠️ {'Izohga javob berishda ' if is_comment else ''}xatolik: {str(e)[:300]}")
 
 
-def make_handler(app: App, secret: str):
+def make_handler(app: App, secret: str, panel=None, token: str = "", admin_id: int | None = None):
     secret_b = secret.encode()
 
     class Handler(BaseHTTPRequestHandler):
-        def _send(self, code: int, body: bytes = b"ok") -> None:
+        def _send(self, code: int, body: bytes = b"ok", ctype: str = "text/plain; charset=utf-8") -> None:
             self.send_response(code)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
 
-        def do_GET(self):  # Render sog'liq tekshiruvi
-            self._send(200, b"ok")
+        def _json(self, code: int, data: dict) -> None:
+            self._send(code, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
+        def _body(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > MAX_BODY:
+                raise ValueError("too large")
+            return json.loads(self.rfile.read(length) or b"{}")
+
+        def _route(self) -> str:
+            return self.path.split("?", 1)[0]
+
+        def do_GET(self):
+            path = self._route()
+            if path == "/app" and panel:
+                return self._send(200, (webapp.STATIC / "panel.html").read_bytes(), "text/html; charset=utf-8")
+            if path.startswith("/api/"):
+                return self._api("GET", path, None)
+            self._send(200, b"ok")  # Render sog'liq tekshiruvi
 
         def do_HEAD(self):
             self.send_response(200)
             self.end_headers()
 
         def do_POST(self):
-            token = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "").encode("utf-8", "replace")
-            if self.path != WEBHOOK_PATH or not hmac.compare_digest(token, secret_b):
+            path = self._route()
+            if path.startswith("/api/"):
+                try:
+                    body = self._body()
+                except ValueError:
+                    return self._json(400, {"error": "bad json"})
+                return self._api("POST", path, body if isinstance(body, dict) else {})
+            got = self.headers.get("X-Telegram-Bot-Api-Secret-Token", "").encode("utf-8", "replace")
+            if path != WEBHOOK_PATH or not hmac.compare_digest(got, secret_b):
                 return self._send(403, b"forbidden")
-            length = int(self.headers.get("Content-Length") or 0)
-            if length > MAX_BODY:
-                return self._send(413, b"too large")
             try:
-                update = json.loads(self.rfile.read(length) or b"{}")
+                update = self._body()
             except ValueError:
                 return self._send(400, b"bad json")
             if isinstance(update, dict):
                 app.dispatch(update)
             self._send(200)
+
+        def _api(self, method: str, path: str, body) -> None:
+            if not panel:
+                return self._json(404, {"error": "panel yo'q"})
+            user = webapp.verify_init_data(self.headers.get("X-Telegram-Init-Data", ""), token)
+            if not user or user.get("id") != admin_id:
+                return self._json(401, {"error": "Panel faqat kanal egasi uchun"})
+            try:
+                code, data = panel.handle(method, path, body)
+            except Exception as e:
+                log.exception("Panel so'rovi bajarilmadi")
+                code, data = 500, {"error": str(e)[:300]}
+            self._json(code, data)
 
         def log_message(self, fmt, *args):  # har bir so'rovni logga yozmaymiz
             pass
@@ -105,20 +140,30 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(threadName)s %(message)s")
     bot = make_bot()
     me = bot.tg.call("getMe")
-    app = App(bot, Commenter(bot.tg, bot.admin, bot.channel, me["id"]))
+    db = store.get()
+    if db.error:
+        bot.notify(f"⚠️ Bazaga ulanib bo'lmadi, panel ma'lumotlari vaqtincha xotirada saqlanadi: {db.error}")
+    app = App(bot, Commenter(bot.tg, bot.admin, bot.channel, me["id"], db=db))
+    panel = webapp.Panel(bot, app.admin_jobs, db=db)
     secret = config.webhook_secret()
 
     port = int(os.environ.get("PORT", "8080"))
-    httpd = ThreadingHTTPServer(("0.0.0.0", port), make_handler(app, secret))
+    handler = make_handler(app, secret, panel=panel, token=config.telegram_token(), admin_id=bot.admin)
+    httpd = ThreadingHTTPServer(("0.0.0.0", port), handler)
     worker = threading.Thread(target=httpd.serve_forever, name="http", daemon=True)
     worker.start()
     log.info("Server %d-portda ishlayapti (@%s)", port, me.get("username"))
 
-    url = config.public_url()
+    url = config.public_url().rstrip("/")
     if url:
-        bot.tg.call("setWebhook", url=url.rstrip("/") + WEBHOOK_PATH, secret_token=secret,
+        bot.tg.call("setWebhook", url=url + WEBHOOK_PATH, secret_token=secret,
                     allowed_updates=["message", "callback_query"], max_connections=20)
-        log.info("Webhook o'rnatildi: %s%s", url.rstrip("/"), WEBHOOK_PATH)
+        log.info("Webhook o'rnatildi: %s%s", url, WEBHOOK_PATH)
+        try:  # bot chatidagi "Panel" tugmasi (faqat admin chatida)
+            bot.tg.call("setChatMenuButton", chat_id=bot.admin,
+                        menu_button={"type": "web_app", "text": "Panel", "web_app": {"url": url + "/app"}})
+        except Exception:
+            log.exception("Panel tugmasi o'rnatilmadi")
     else:
         log.warning("PUBLIC_URL (yoki RENDER_EXTERNAL_URL) yo'q: webhook o'rnatilmadi")
     worker.join()

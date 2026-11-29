@@ -41,6 +41,22 @@ Shu sababli spam hisobni oshira olmaydi. Render serveri bepul tarifda ishlaydi (
 | `/youtube mavzu` | Shorts ssenariysi, sarlavhalar, tavsif va teglar |
 | `/reklama maqsad` | Reklama matnlari, auditoriya taklifi |
 | `/holat` | Hamma narsa ulanganini tekshiradi: kanal, izohlar guruhi, server |
+| `/panel` yoki chatdagi **Panel** tugmasi | Boshqaruv paneli (pastga qarang) |
+
+## Boshqaruv paneli (Telegram Mini App)
+Bot chatidagi **Panel** tugmasi Telegram ichida panelni ochadi. Panel faqat sizga ochiladi: Telegram imzosi tekshiriladi.
+- **Bugun:** chiqqan postlar, keyingi post vaqti, izohlarga javoblar soni, sizni kutayotgan savollar. "Hozir post/test chiqarish" tugmalari ham shu yerda.
+- **Postlar:** mavzu bo'yicha qoralama yaratish, oxirgi postlar va ularning kanaldagi havolasi.
+- **Izohlar:** bot kimga nima deb javob bergani. Bot xato qilsa, shu yerdan izohni ochib, o'zingiz tuzatasiz.
+- **Sozlamalar:** avtomatik postlar va izohlarga javobni yoqish/o'chirish, kunlik chegara, post/test tartibi.
+
+Sozlamalar va izohlar tarixi saqlanib qolishi uchun bepul **Neon** bazasini ulang:
+1. [neon.tech](https://neon.tech) → ro'yxatdan o'ting → **New project** (region: Frankfurt).
+2. **Connect** → *Connection string* ni nusxalang (`postgresql://...` bilan boshlanadi).
+3. Render → smm-agent → **Environment** → `DATABASE_URL` = shu qator → Save.
+4. GitHub → Secrets → `DATABASE_URL` = xuddi shu qator (paneldagi yoqish/o'chirish va tartib avtomatik postlarga ham ta'sir qilishi uchun).
+
+Baza ulanmasa ham panel ishlaydi, lekin bepul server uxlab qolganda sozlamalar standart holatga qaytadi va izohlar tarixi tozalanadi.
 
 ## Sozlash
 
@@ -98,4 +114,5 @@ Kuniga 5 ta post kerak bo'lsa, yana bitta `cron` qatori qo'shing.
 ## Keyingi bosqichlar
 - [x] Kuniga 4 ta avtomatik post (post + test)
 - [x] Izohlarga darhol javob (rasmli izohlar ham)
+- [x] Boshqaruv paneli (Telegram Mini App) va Neon bazasi
 - [ ] Instagram'ga avtomatik joylash (Graph API)

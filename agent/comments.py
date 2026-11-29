@@ -12,7 +12,7 @@ import threading
 import time
 from collections import OrderedDict
 
-from . import config, history, writer
+from . import history, store, writer
 from .telegram_api import TelegramError
 
 log = logging.getLogger("smm-agent")
@@ -43,16 +43,17 @@ def comment_link(chat: dict, mid: int, thread: int | None = None) -> str:
 
 
 class Commenter:
-    def __init__(self, tg, admin_id: int, channel_id: str, bot_id: int, ai=None, clock=time.time):
+    def __init__(self, tg, admin_id: int, channel_id: str, bot_id: int, ai=None, clock=time.time, db=None):
         self.tg = tg
         self.admin = admin_id
         self.channel = str(channel_id).strip()
         self.bot_id = bot_id
         self.ai = ai  # testlar uchun soxta Claude mijozi
         self.clock = clock
+        self.db = db or store.get()  # panel sozlamalari va javoblar jurnali
         self.threads: OrderedDict[int, dict] = OrderedDict()  # muhokama (post) → post mazmuni
         self.lock = threading.Lock()
-        self.day, self.used, self.limit_warned = None, 0, False
+        self.warned_day = None
         self.users: dict[int, list[float]] = {}
 
     # --- post'ni aniqlash va mazmunini bilish ---
@@ -94,25 +95,22 @@ class Commenter:
         return ctx
 
     # --- xarajat chegaralari ---
-    def _allow(self, user_id: int) -> bool:
+    def _allow(self, user_id: int, limit: int) -> bool:
         now = self.clock()
-        day = history.today()
-        limit = config.reply_daily_limit()
+        used = self.db.replies_today()["total"]  # bugun Claude'ga yuborilgan izohlar (bazada saqlanadi)
         with self.lock:
-            if day != self.day:
-                self.day, self.used, self.limit_warned = day, 0, False
-            if self.used >= limit:
-                warn, self.limit_warned = not self.limit_warned, True
+            if used >= limit:
+                warn = self.warned_day != history.today()
+                self.warned_day = history.today()
                 allowed = False
             else:
                 warn = False
                 recent = [t for t in self.users.get(user_id, []) if now - t < USER_WINDOW]
                 allowed = len(recent) < USER_LIMIT
                 self.users[user_id] = recent + ([now] if allowed else [])
-                self.used += allowed
         if warn:
             self._notify(f"ℹ️ Bugungi izohlar chegarasi ({limit} ta) tugadi, ertagacha izohlarga javob berilmaydi. "
-                         "Chegarani REPLY_DAILY_LIMIT sozlamasi bilan o'zgartirasiz.")
+                         "Chegarani paneldagi Sozlamalar bo'limida o'zgartirasiz.")
         return allowed
 
     def _notify(self, text: str) -> None:
@@ -150,7 +148,10 @@ class Commenter:
         photo = _pick_photo(msg.get("photo") or [])
         if not photo and (not re.search(r"\w\w", text) or SHORT_THANKS.match(text)):
             return "skip"
-        if not self._allow(user.get("id")):
+        settings = self.db.settings()
+        if not settings["replies"]:
+            return "off"  # panelda izohlarga javob o'chirilgan
+        if not self._allow(user.get("id"), settings["reply_limit"]):
             return "limit"
 
         images = []
@@ -166,14 +167,29 @@ class Commenter:
             pass
 
         author = " ".join(x for x in (user.get("first_name"), user.get("last_name")) if x)
-        answer = writer.reply_comment(text, post=ctx.get("text", ""), details=ctx.get("details"), previous=previous,
-                                      author=author, images=images, client=self.ai)
-        if answer.get("escalate"):
-            who = author or "o'quvchi"
-            self._notify(f"❓ Izohga sizning javobingiz kerak ({who}):\n\n«{text[:500] or '(rasm)'}»\n\n"
-                         + comment_link(chat, msg["message_id"], thread))
-        reply_text = (answer.get("text") or "").strip()
-        if answer.get("reply") and reply_text:
-            self.tg.send_html(chat["id"], reply_text, reply_to=msg["message_id"])
-            return "replied"
-        return "silent"
+        link = comment_link(chat, msg["message_id"], thread)
+        entry = {"user": author, "comment": text[:500], "photo": bool(photo), "link": link,
+                 "post": " ".join((ctx.get("text") or "").split())[:120], "answer": "", "status": "error"}
+        try:
+            answer = writer.reply_comment(text, post=ctx.get("text", ""), details=ctx.get("details"),
+                                          previous=previous, author=author, images=images, client=self.ai)
+            reply_text = (answer.get("text") or "").strip()
+            entry["answer"] = reply_text
+            if answer.get("escalate"):
+                entry["status"] = "escalated"
+                self._notify(f"❓ Izohga sizning javobingiz kerak ({author or 'o‘quvchi'}):\n\n"
+                             f"«{text[:500] or '(rasm)'}»\n\n{link}")
+            if answer.get("reply") and reply_text:
+                self.tg.send_html(chat["id"], reply_text, reply_to=msg["message_id"])
+                entry["status"] = "escalated" if answer.get("escalate") else "replied"
+                return "replied"
+            entry["status"] = entry["status"] if answer.get("escalate") else "silent"
+            return "silent"
+        finally:
+            self._log(entry)
+
+    def _log(self, entry: dict) -> None:
+        try:
+            self.db.log_reply(entry)
+        except Exception:
+            log.exception("Izoh jurnalga yozilmadi")

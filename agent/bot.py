@@ -31,6 +31,7 @@ Post ostidagi savol va masalalarga darhol javob beraman. Javob bera olmasam, siz
 Qoralama tugmalari: ⚡ kanalga joylash · 🔄 boshqa variant · ❌ o'chirish
 
 <b>Boshqa buyruqlar:</b>
+• /panel: boshqaruv paneli (statistika, izohlar jurnali, sozlamalar). Chatdagi "Panel" tugmasi ham shu
 • /reja: 7 kunlik kontent reja
 • /insta [mavzu]: Instagram uchun rasm + izoh
 • /youtube mavzu: Shorts ssenariysi, sarlavha, teglar
@@ -290,6 +291,14 @@ class Bot:
 
         if cmd in ("/start", "/help", "/yordam"):
             self.tg.send_html(self.admin, HELP)
+        elif cmd == "/panel":
+            url = config.public_url().rstrip("/")
+            if url:
+                self.tg.call("sendMessage", chat_id=self.admin, text="📊 Boshqaruv paneli",
+                             reply_markup={"inline_keyboard": [[{"text": "Panelni ochish",
+                                                                 "web_app": {"url": url + "/app"}}]]})
+            else:
+                self.tg.send_html(self.admin, "Panel faqat serverda (Render) ishlaydi.")
         elif cmd in ("/holat", "/check"):
             check.run()  # natijani adminga o'zi yuboradi
         elif cmd == "/reja":

@@ -38,6 +38,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
           TELEGRAM_ADMIN_ID: ${{ secrets.TELEGRAM_ADMIN_ID }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}   # ixtiyoriy: paneldagi sozlamalar (yoqish/o'chirish, tartib)
           AUTO_PLAN: ${{ vars.AUTO_PLAN }}
           CARD_TITLE: ${{ vars.CARD_TITLE }}
           CARD_THEME: ${{ vars.CARD_THEME }}

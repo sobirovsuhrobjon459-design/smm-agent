@@ -5,12 +5,13 @@ Ikki vazifasi bor: agent mavzularni takrorlamaydi va izohlarga javob berayotgand
 chunki avtomatik postlarni GitHub Actions chiqaradi va tarixni repo'ga yozadi.
 """
 import json
+import logging
 import time
 from datetime import datetime
 
 import requests
 
-from . import config
+from . import config, store
 
 REMOTE_TTL = 120  # soniya: GitHub'dagi tarix shuncha vaqt keshda turadi
 _remote = {"at": None, "items": []}
@@ -53,8 +54,25 @@ def _remote_items() -> list[dict]:
     return _remote["items"]
 
 
+def _stored() -> list[dict]:
+    st = store.get()
+    if not st.persistent:
+        return []
+    try:
+        return st.posts()
+    except Exception:
+        return []
+
+
 def entries() -> list[dict]:
-    return _remote_items() + _local()
+    """GitHub, baza va lokal fayldagi yozuvlar (bir xillari bir marta)."""
+    seen, out = set(), []
+    for e in _remote_items() + _stored() + _local():
+        sig = (e.get("date"), e.get("preview"), tuple(e.get("mids") or ()))
+        if sig not in seen:
+            seen.add(sig)
+            out.append(e)
+    return out
 
 
 def today() -> str:
@@ -92,3 +110,9 @@ def add(text: str, key: str | None = None, **extra) -> None:
     entry.update({k: v for k, v in extra.items() if v is not None})
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    st = store.get()
+    if st.persistent:
+        try:
+            st.add_post(entry)
+        except Exception:
+            logging.getLogger("smm-agent").exception("Post bazaga yozilmadi")

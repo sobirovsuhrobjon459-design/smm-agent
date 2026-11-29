@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SMM panel</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: var(--tg-theme-secondary-bg-color, #f1f2f6);
+    --card: var(--tg-theme-section-bg-color, var(--tg-theme-bg-color, #ffffff));
+    --text: var(--tg-theme-text-color, #15181e);
+    --hint: var(--tg-theme-hint-color, #7d8592);
+    --link: var(--tg-theme-link-color, #2a7ee6);
+    --accent: var(--tg-theme-button-color, #2a7ee6);
+    --accent-text: var(--tg-theme-button-text-color, #ffffff);
+    --line: var(--tg-theme-section-separator-color, rgba(125, 133, 146, .18));
+    --danger: var(--tg-theme-destructive-text-color, #e0493e);
+    --ok: #2fa66a;
+    --warn: #e48a1b;
+    --radius: 14px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not(.tg) { --bg: #0f1115; --card: #1a1d24; --text: #e9ecf1; --hint: #8d95a3; --line: rgba(255,255,255,.08); }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { padding: 0 0 calc(24px + env(safe-area-inset-bottom)); }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 6px; }
+  header h1 { font-size: 19px; margin: 0; letter-spacing: -.01em; }
+  header p { margin: 2px 0 0; color: var(--hint); font-size: 13px; }
+  .icon-btn { border: 0; background: var(--card); color: var(--text); width: 38px; height: 38px; border-radius: 50%;
+    font-size: 18px; cursor: pointer; }
+  nav { position: sticky; top: 0; z-index: 5; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+    margin: 8px 12px 4px; padding: 4px; background: var(--card); border-radius: 12px; }
+  nav button { border: 0; background: none; color: var(--hint); padding: 8px 2px; border-radius: 9px;
+    font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; position: relative; }
+  nav button.on { background: var(--accent); color: var(--accent-text); }
+  nav .dot { position: absolute; top: 4px; right: 8px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+    background: var(--warn); color: #fff; font-size: 10px; line-height: 16px; }
+  main { padding: 4px 12px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--hint); margin: 18px 4px 8px; font-weight: 600; }
+  .card { background: var(--card); border-radius: var(--radius); padding: 14px; }
+  .stack > * + * { margin-top: 8px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .stat .v { font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
+  .stat .k { color: var(--hint); font-size: 13px; }
+  .stat .s { color: var(--hint); font-size: 12px; margin-top: 2px; }
+  .btn { display: block; width: 100%; border: 0; border-radius: 12px; padding: 12px; font: inherit; font-weight: 600;
+    background: var(--accent); color: var(--accent-text); cursor: pointer; }
+  .btn.ghost { background: var(--card); color: var(--link); }
+  .btn:disabled { opacity: .5; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+  .item { background: var(--card); border-radius: var(--radius); padding: 12px 14px; }
+  .meta { display: flex; align-items: center; gap: 8px; color: var(--hint); font-size: 12px; margin-bottom: 4px; flex-wrap: wrap; }
+  .badge { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 20px; background: var(--line); color: var(--text); }
+  .badge.ok { background: rgba(47,166,106,.15); color: var(--ok); }
+  .badge.warn { background: rgba(228,138,27,.15); color: var(--warn); }
+  .badge.err { background: rgba(224,73,62,.13); color: var(--danger); }
+  .badge.test { background: rgba(42,126,230,.14); color: var(--link); }
+  .q { font-weight: 600; white-space: pre-wrap; word-break: break-word; }
+  .a { margin-top: 6px; padding-left: 10px; border-left: 3px solid var(--line); white-space: pre-wrap; word-break: break-word; }
+  .clip { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .link { color: var(--link); background: none; border: 0; padding: 0; font: inherit; font-size: 13px; cursor: pointer; margin-top: 6px; }
+  .empty { color: var(--hint); text-align: center; padding: 22px 8px; }
+  .set { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; }
+  .set + .set { border-top: 1px solid var(--line); }
+  .set .t { font-weight: 600; }
+  .set .d { color: var(--hint); font-size: 13px; }
+  .switch { position: relative; width: 50px; height: 30px; flex: none; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch span { position: absolute; inset: 0; background: var(--line); border-radius: 30px; transition: .2s; cursor: pointer; }
+  .switch span::after { content: ""; position: absolute; width: 24px; height: 24px; left: 3px; top: 3px; background: #fff;
+    border-radius: 50%; transition: .2s; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+  .switch input:checked + span { background: var(--ok); }
+  .switch input:checked + span::after { transform: translateX(20px); }
+  input[type=number], input[type=text] { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 9px 10px; width: 100%; }
+  input[type=number] { width: 90px; text-align: center; }
+  .plan { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chip { border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 20px; padding: 6px 12px;
+    font: inherit; font-size: 13px; cursor: pointer; }
+  .chip.test { color: var(--link); border-color: var(--link); }
+  .note { color: var(--hint); font-size: 13px; margin: 8px 4px 0; }
+  .note.err { color: var(--danger); }
+  #toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translate(-50%, 30px);
+    background: #222; color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; opacity: 0;
+    transition: .25s; pointer-events: none; max-width: calc(100% - 32px); text-align: center; }
+  #toast.on { opacity: .95; transform: translate(-50%, 0); }
+  .loading { text-align: center; color: var(--hint); padding: 60px 16px; }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Boshqaruv paneli</h1><p id="sub">SMM agent</p></div>
+  <button class="icon-btn" id="refresh" aria-label="Yangilash">↻</button>
+</header>
+<nav id="tabs">
+  <button data-tab="today" class="on">Bugun</button>
+  <button data-tab="posts">Postlar</button>
+  <button data-tab="replies">Izohlar</button>
+  <button data-tab="settings">Sozlamalar</button>
+</nav>
+<main id="main"><div class="loading">Yuklanmoqda…<br><small>Server uxlab qolgan bo'lsa, 1 daqiqagacha kutish mumkin</small></div></main>
+<div id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+  var tg = window.Telegram && window.Telegram.WebApp;
+  if (tg && tg.initData) {
+    document.documentElement.classList.add("tg");
+    tg.ready();
+    tg.expand();
+  }
+  var state = null;
+  var tab = "today";
+  var main = document.getElementById("main");
+
+  function h(tag, props) {
+    var el = document.createElement(tag);
+    var kids = Array.prototype.slice.call(arguments, 2);
+    Object.keys(props || {}).forEach(function (k) {
+      var v = props[k];
+      if (k === "class") el.className = v;
+      else if (k.slice(0, 2) === "on") el.addEventListener(k.slice(2), v);
+      else if (v !== null && v !== undefined && v !== false) el.setAttribute(k, v === true ? "" : v);
+    });
+    kids.forEach(function add(kid) {
+      if (kid === null || kid === undefined || kid === false) return;
+      if (Array.isArray(kid)) kid.forEach(add);
+      else el.appendChild(kid.nodeType ? kid : document.createTextNode(String(kid)));
+    });
+    return el;
+  }
+
+  function toast(text) {
+    var t = document.getElementById("toast");
+    t.textContent = text;
+    t.classList.add("on");
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(function () { t.classList.remove("on"); }, 2600);
+  }
+
+  function haptic(kind) {
+    try { tg.HapticFeedback.notificationOccurred(kind); } catch (e) { /* brauzerda yo'q */ }
+  }
+
+  function api(path, body) {
+    return fetch(path, {
+      method: body ? "POST" : "GET",
+      headers: { "X-Telegram-Init-Data": (tg && tg.initData) || "", "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        if (!r.ok) throw new Error(data.error || ("Xato: " + r.status));
+        return data;
+      });
+    });
+  }
+
+  function confirmThen(text, fn) {
+    if (tg && tg.showConfirm) tg.showConfirm(text, function (ok) { if (ok) fn(); });
+    else if (window.confirm(text)) fn();
+  }
+
+  function openLink(url) {
+    if (!url) return;
+    if (tg && tg.openTelegramLink && url.indexOf("https://t.me/") === 0) tg.openTelegramLink(url);
+    else window.open(url, "_blank");
+  }
+
+  function plain(html) {
+    var d = document.createElement("div");
+    d.innerHTML = String(html || "").replace(/<br\s*\/?>/gi, "\n");
+    return d.textContent || "";
+  }
+
+  function when(iso) {
+    if (!iso) return "";
+    try {
+      var p = {};
+      new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tashkent", day: "2-digit", month: "2-digit",
+        hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(new Date(iso))
+        .forEach(function (x) { p[x.type] = x.value; });
+      return p.day + "." + p.month + " " + p.hour + ":" + p.minute;
+    } catch (e) { return iso.slice(0, 16).replace("T", " "); }
+  }
+
+  var STATUS = {
+    replied: ["Javob berildi", "ok"], escalated: ["Sizni kutmoqda", "warn"],
+    silent: ["Javobsiz qoldirildi", ""], error: ["Xato", "err"]
+  };
+
+  function stat(value, label, sub) {
+    return h("div", { class: "card stat" }, h("div", { class: "v" }, value), h("div", { class: "k" }, label),
+      sub ? h("div", { class: "s" }, sub) : null);
+  }
+
+  function replyItem(r) {
+    var st = STATUS[r.status] || [r.status || "?", ""];
+    return h("div", { class: "item" },
+      h("div", { class: "meta" }, h("span", { class: "badge " + st[1] }, st[0]), h("span", null, r.user || "O'quvchi"),
+        h("span", null, when(r.at)), r.photo ? h("span", null, "📷 rasm") : null),
+      h("div", { class: "q" }, r.comment || "(faqat rasm)"),
+      r.answer ? h("div", { class: "a" }, plain(r.answer)) : null,
+      r.post ? h("div", { class: "meta", style: "margin-top:6px" }, "Post: " + r.post) : null,
+      r.link ? h("button", { class: "link", onclick: function () { openLink(r.link); } }, "Izohni ochish →") : null);
+  }
+
+  function postNow(kind) {
+    confirmThen(kind === "test" ? "Hozir kanalga test chiqarilsinmi?" : "Hozir kanalga post chiqarilsinmi?", function () {
+      api("/api/post", { kind: kind }).then(function (d) { haptic("success"); toast(d.message); })
+        .catch(function (e) { haptic("error"); toast(e.message); });
+    });
+  }
+
+  function viewToday() {
+    var t = state.today, r = t.replies, s = state.settings;
+    var answered = (r.replied || 0) + (r.escalated || 0);
+    return [
+      h("h2", null, "Bugun"),
+      h("div", { class: "grid" },
+        stat(t.posts + "/" + t.posts_planned, "Kanalga chiqqan postlar"),
+        stat(t.next_post ? t.next_post.split(" ")[1] : "—", "Keyingi post",
+          t.next_post ? t.next_post.split(" ")[0] : "avtomatik postlar o'chirilgan"),
+        stat(String(answered), "Izohlarga javob", "Claude'ga yuborildi: " + (r.total || 0) + "/" + s.reply_limit),
+        stat(String(state.waiting.length), "Sizni kutayotgan savollar")),
+      h("h2", null, "Hozir chiqarish"),
+      h("div", { class: "row" },
+        h("button", { class: "btn", onclick: function () { postNow("post"); } }, "📝 Post"),
+        h("button", { class: "btn", onclick: function () { postNow("test"); } }, "🧮 Test")),
+      h("h2", null, "Sizning javobingizni kutmoqda"),
+      state.waiting.length
+        ? h("div", { class: "stack" }, state.waiting.map(replyItem))
+        : h("div", { class: "card empty" }, "Hozircha yo'q 👌")
+    ];
+  }
+
+  function viewPosts() {
+    var input = h("input", { type: "text", placeholder: "Mavzu, masalan: logarifm tengsizliklari", maxlength: "300" });
+    var go = h("button", { class: "btn", onclick: function () {
+      go.disabled = true;
+      api("/api/draft", { topic: input.value }).then(function (d) {
+        haptic("success"); toast(d.message); input.value = "";
+      }).catch(function (e) { toast(e.message); }).then(function () { go.disabled = false; });
+    } }, "Qoralama tayyorlash");
+    return [
+      h("h2", null, "Mavzu bo'yicha post"),
+      h("div", { class: "card stack" }, input, go,
+        h("div", { class: "note", style: "margin:0" }, "Qoralama bot chatiga keladi: ⚡ bilan kanalga joylaysiz.")),
+      h("h2", null, "Oxirgi postlar"),
+      state.posts.length ? h("div", { class: "stack" }, state.posts.map(function (p) {
+        return h("div", { class: "item" },
+          h("div", { class: "meta" },
+            h("span", { class: "badge " + (p.kind === "test" ? "test" : "") }, p.kind === "test" ? "Test" : "Post"),
+            h("span", null, p.date || ""), h("span", null, p.auto ? "avtomatik" : "qo'lda")),
+          h("div", { class: "clip" }, p.preview),
+          p.link ? h("button", { class: "link", onclick: function () { openLink(p.link); } }, "Kanalda ochish →") : null);
+      })) : h("div", { class: "card empty" }, "Hali post yo'q")
+    ];
+  }
+
+  function viewReplies() {
+    return [
+      h("h2", null, "Izohlarga javoblar"),
+      state.replies.length ? h("div", { class: "stack" }, state.replies.map(replyItem))
+        : h("div", { class: "card empty" }, "Hali izoh yo'q"),
+      state.db.persistent ? null : h("p", { class: "note" }, "Baza ulanmagan: bu ro'yxat server qayta ishga tushganda tozalanadi.")
+    ];
+  }
+
+  function toggle(checked) {
+    var input = h("input", { type: "checkbox" });
+    input.checked = !!checked;
+    return { input: input, el: h("label", { class: "switch" }, input, h("span")) };
+  }
+
+  function viewSettings() {
+    var s = state.settings;
+    var auto = toggle(s.auto_posts), rep = toggle(s.replies);
+    var limit = h("input", { type: "number", min: "0", max: "5000", value: String(s.reply_limit) });
+    var plan = s.plan.slice();
+    var planBox = h("div", { class: "plan" });
+    function drawPlan() {
+      planBox.textContent = "";
+      plan.forEach(function (k, i) {
+        planBox.appendChild(h("button", { class: "chip " + (k === "test" ? "test" : ""), onclick: function () {
+          plan[i] = k === "test" ? "post" : "test"; drawPlan();
+        } }, (i + 1) + ". " + (k === "test" ? "Test" : "Post")));
+      });
+    }
+    drawPlan();
+    var save = h("button", { class: "btn", onclick: function () {
+      save.disabled = true;
+      api("/api/settings", { auto_posts: auto.input.checked, replies: rep.input.checked,
+        reply_limit: Number(limit.value), plan: plan }).then(function (d) {
+        state.settings = d.settings; haptic("success"); toast("Saqlandi ✅");
+      }).catch(function (e) { haptic("error"); toast(e.message); }).then(function () { save.disabled = false; });
+    } }, "Saqlash");
+    var db = state.db;
+    return [
+      h("h2", null, "Asosiy"),
+      h("div", { class: "card" },
+        h("div", { class: "set" }, h("div", null, h("div", { class: "t" }, "Avtomatik postlar"),
+          h("div", { class: "d" }, "Kuniga 4 marta kanalga post chiqadi")), auto.el),
+        h("div", { class: "set" }, h("div", null, h("div", { class: "t" }, "Izohlarga javob"),
+          h("div", { class: "d" }, "Post ostidagi savollarga bot javob beradi")), rep.el),
+        h("div", { class: "set" }, h("div", null, h("div", { class: "t" }, "Kunlik chegara"),
+          h("div", { class: "d" }, "Kuniga ko'pi bilan nechta izoh Claude'ga yuboriladi")), limit)),
+      h("h2", null, "Post tartibi"),
+      h("div", { class: "card" },
+        h("div", { class: "d", style: "color:var(--hint);font-size:13px" },
+          "08:05 · 13:05 · 17:05 · 21:05 da shu tartibda chiqadi. O'zgartirish uchun bosing."), planBox),
+      h("div", { style: "margin-top:16px" }, save),
+      h("p", { class: "note " + (db.persistent ? "" : "err") }, db.persistent
+        ? "✅ Baza ulangan: sozlamalar va izohlar tarixi saqlanadi."
+        : (db.error ? "⚠️ Bazaga ulanib bo'lmadi: " + db.error
+          : "⚠️ Baza ulanmagan: sozlamalar server qayta ishga tushganda standart holatga qaytadi (README → Neon)."))
+    ];
+  }
+
+  var VIEWS = { today: viewToday, posts: viewPosts, replies: viewReplies, settings: viewSettings };
+
+  function render() {
+    main.textContent = "";
+    var nodes = VIEWS[tab]();
+    (Array.isArray(nodes) ? nodes : [nodes]).forEach(function (n) { if (n) main.appendChild(n); });
+    var waiting = state.waiting.length;
+    Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) {
+      b.classList.toggle("on", b.getAttribute("data-tab") === tab);
+      var old = b.querySelector(".dot");
+      if (old) old.remove();
+      if (b.getAttribute("data-tab") === "today" && waiting) b.appendChild(h("span", { class: "dot" }, String(waiting)));
+    });
+  }
+
+  function load() {
+    if (!tg || !tg.initData) {
+      main.textContent = "";
+      main.appendChild(h("div", { class: "loading" }, "Panelni Telegram'dagi bot orqali oching: /panel"));
+      return;
+    }
+    api("/api/summary").then(function (d) {
+      state = d;
+      render();
+    }).catch(function (e) {
+      main.textContent = "";
+      main.appendChild(h("div", { class: "loading" }, "⚠️ " + e.message));
+    });
+  }
+
+  document.getElementById("tabs").addEventListener("click", function (e) {
+    var b = e.target.closest("button");
+    if (!b || !state) return;
+    tab = b.getAttribute("data-tab");
+    render();
+  });
+  document.getElementById("refresh").addEventListener("click", function () { haptic("success"); load(); });
+  load();
+})();
+</script>
+</body>
+</html>

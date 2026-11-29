@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent import config
+from agent import config, store
 from agent.telegram_api import Telegram, TelegramError
 
 ADMIN = 111
@@ -83,8 +83,13 @@ class FakeTG:
 @pytest.fixture(autouse=True)
 def tmp_data(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "HISTORY_FILE", tmp_path / "history.jsonl")
-    for name in ("HISTORY_URL", "CLAUDE_MODEL", "REPLY_MODEL", "REPLY_DAILY_LIMIT", "AUTO_PLAN"):
+    for name in ("HISTORY_URL", "CLAUDE_MODEL", "REPLY_MODEL", "REPLY_DAILY_LIMIT", "AUTO_PLAN", "DATABASE_URL",
+                 "PUBLIC_URL", "RENDER_EXTERNAL_URL"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TELEGRAM_CHANNEL_ID", "@kanal")
+    store.reset(store.MemoryStore())
+    yield
+    store.reset(None)
 
 
 def history_lines():
