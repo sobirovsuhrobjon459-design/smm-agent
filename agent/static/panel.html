@@ -23,8 +23,8 @@
   body { padding: 0 0 calc(var(--nav) + 24px + env(safe-area-inset-bottom)); }
   button, input, select, textarea { font: inherit; }
   header { display: flex; align-items: center; gap: 12px; padding: 16px 16px 4px; max-width: 640px; margin: 0 auto; }
-  .ava { width: 44px; height: 44px; border-radius: 14px; background: var(--accent); color: #fff; flex: none;
-    display: flex; align-items: center; justify-content: center; font: 700 18px Unbounded, sans-serif; }
+  .logo { width: 44px; height: 44px; flex: none; }
+  .logo svg { display: block; width: 100%; height: 100%; }
   header .who { flex: 1; min-width: 0; }
   header h1 { font-size: 18px; margin: 0; font-weight: 700; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   header p { margin: 1px 0 0; color: var(--hint); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -172,7 +172,7 @@
 </head>
 <body>
 <header>
-  <div class="ava" id="ava">S</div>
+  <div class="logo" id="logo"><svg viewBox="0 0 120 120" width="44" height="44" role="img" aria-label="SMM agent"><rect width="120" height="120" rx="30" fill="#E8441F"/><path d="M44 30v60" stroke="#fff" stroke-width="6" stroke-linecap="round"/><circle cx="44" cy="32" r="9" fill="#fff"/><circle cx="44" cy="60" r="9" fill="#fff"/><circle cx="44" cy="88" r="8" fill="#E8441F" stroke="#fff" stroke-width="5"/><path d="M62 32h26M62 60h18" stroke="#fff" stroke-width="7" stroke-linecap="round"/><path d="M62 88h22" stroke="#fff" stroke-width="7" stroke-linecap="round" opacity=".45"/></svg></div>
   <div class="who"><h1 id="name">Boshqaruv paneli</h1><p id="sub">SMM agent</p></div>
   <button class="icon-btn" id="refresh" aria-label="Yangilash"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg></button>
 </header>
@@ -597,7 +597,7 @@
 
   function viewOnboarding() {
     return h("div", { class: "card hero" },
-      h("div", { class: "ava", style: "margin:0 auto;width:56px;height:56px;font-size:22px" }, "S"),
+      (function () { var l = document.getElementById("logo").cloneNode(true); l.removeAttribute("id"); l.style.cssText = "width:64px;height:64px;margin:0 auto"; return l; })(),
       h("h2", null, "Kanalingizni ulang"),
       h("p", null, "Men jadval bo'yicha post va testlar chiqaraman, izohlardagi savollarga javob beraman."),
       h("ol", { class: "steps" },
@@ -799,7 +799,6 @@
     nav.hidden = false;
     var title = state.tenant.title || state.tenant.ref || "Kanal";
     document.getElementById("name").textContent = title;
-    document.getElementById("ava").textContent = title.replace(/^[^A-Za-z0-9\u0400-\u04FF]+/, "").charAt(0).toUpperCase() || "S";
     document.getElementById("sub").textContent = todayText();
     var nodes = VIEWS[tab]();
     (Array.isArray(nodes) ? nodes : [nodes]).forEach(function add(n) {
