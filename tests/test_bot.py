@@ -129,6 +129,14 @@ def test_daily_draft_goes_to_admin_with_buttons():
     method, p = tg.calls[0]
     assert method == "sendMessage" and p["chat_id"] == ADMIN and p["parse_mode"] == "HTML"
     assert p["reply_markup"] == botmod.DRAFT_KEYBOARD
+    # Standart model: Haiku (server tomonidagi zaxira model unda yo'q, shuning uchun fallbacks yuborilmaydi)
+    assert ai.kwargs[0]["model"] == "claude-haiku-5-5" and "fallbacks" not in ai.kwargs[0]
+
+
+def test_sonnet_model_uses_server_fallback(monkeypatch):
+    monkeypatch.setenv("CLAUDE_MODEL", "claude-sonnet-5-5")
+    b, tg, ai = make()
+    b.send_draft()
     assert ai.kwargs[0]["model"] == "claude-sonnet-5-5" and ai.kwargs[0]["fallbacks"] == "default"
 
 

@@ -35,7 +35,7 @@ def admin_id() -> int:
 
 
 def model() -> str:
-    return os.environ.get("CLAUDE_MODEL", "").strip() or "claude-sonnet-5-5"
+    return os.environ.get("CLAUDE_MODEL", "").strip() or "claude-haiku-5-5"
 
 
 def _count(name: str, default: int, lo: int = 0, hi: int = 5) -> int:

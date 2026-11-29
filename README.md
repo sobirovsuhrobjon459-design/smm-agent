@@ -63,7 +63,7 @@ Ixtiyoriy sozlamalar (*Variables* bo'limida):
 | `QUIZZES_PER_DAY` | `1` | Kuniga nechta test qoralamasi (0–5) |
 | `PUBLISH_TIMES` | `09:00,19:00` | Navbatdagi postlar chiqadigan vaqtlar (Toshkent). `off` bo'lsa, ⏰ ham darhol joylaydi |
 | `CARD_TITLE` | `brand.md` dagi brend nomi | Rasmlar tepasidagi yozuv |
-| `CLAUDE_MODEL` | `claude-sonnet-5-5` | Claude modeli |
+| `CLAUDE_MODEL` | `claude-haiku-5-5` | Claude modeli (arzon). Sifatliroq kerak bo'lsa: `claude-sonnet-5-5` |
 
 **7. `brand.md` faylini to'ldiring.** Bu eng muhim qadam: agent sizning ovozingizda shu fayl asosida yozadi.
 Rasmlar tepasidagi nom va `@kanal` ham shu fayldagi "Brend:" va "Kanal:" qatorlaridan olinadi.
