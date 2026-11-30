@@ -25,7 +25,31 @@
   header { display: flex; align-items: center; gap: 12px; padding: 16px 16px 4px; max-width: 640px; margin: 0 auto; }
   .logo { width: 44px; height: 44px; flex: none; }
   .logo svg { display: block; width: 100%; height: 100%; }
-  header .who { flex: 1; min-width: 0; }
+  header .who { flex: 1; min-width: 0; border: 0; background: none; padding: 4px 0; text-align: left; color: inherit; cursor: pointer; }
+  header .who h1 { display: flex; align-items: center; gap: 4px; }
+  header .who #name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  header .who .chev { width: 18px; height: 18px; flex: none; fill: none; stroke: var(--hint); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* Kanal tanlash oynasi (pastdan chiqadi) */
+  #sheet { position: fixed; inset: 0; z-index: 40; }
+  #sheet .bg { position: absolute; inset: 0; background: rgba(10,14,28,.5); animation: fade .2s both; }
+  #sheet .box { position: absolute; left: 0; right: 0; bottom: 0; max-height: 80vh; overflow: auto; background: var(--card);
+    border-radius: 22px 22px 0 0; padding: 10px 16px calc(16px + env(safe-area-inset-bottom)); animation: up .28s cubic-bezier(.2,.8,.2,1) both; }
+  #sheet .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 0 auto 12px; }
+  #sheet h3 { font: 700 18px Unbounded, sans-serif; margin: 0 4px 10px; }
+  #sheet .ch { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; padding: 10px; border: 1px solid transparent;
+    border-radius: 16px; background: none; text-align: left; color: inherit; cursor: pointer; }
+  #sheet .ch.on { border-color: var(--accent); background: #FFF6F3; }
+  #sheet .ch .in { width: 44px; height: 44px; border-radius: 14px; background: var(--soft); color: var(--ink); flex: none;
+    display: flex; align-items: center; justify-content: center; font: 700 17px Unbounded, sans-serif; }
+  #sheet .ch.on .in { background: var(--accent); color: #fff; }
+  #sheet .ch .tx { flex: 1; min-width: 0; }
+  #sheet .ch .tx b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #sheet .ch .tx small { color: var(--hint); font-size: 13px; }
+  #sheet .note { margin: 12px 4px 0; }
+  @keyframes fade { from { opacity: 0; } }
+  @keyframes up { from { transform: translateY(100%); } }
+  @media (prefers-reduced-motion: reduce) { #sheet .bg, #sheet .box { animation: none; } }
   header h1 { font-size: 18px; margin: 0; font-weight: 700; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   header p { margin: 1px 0 0; color: var(--hint); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .icon-btn { border: 1px solid var(--line); background: var(--card); color: var(--ink); width: 44px; height: 44px;
@@ -224,7 +248,10 @@
 <body>
 <header>
   <div class="logo" id="logo"><svg viewBox="0 0 120 120" width="44" height="44" role="img" aria-label="SMM agent"><rect width="120" height="120" rx="30" fill="#E8441F"/><path d="M44 30v60" stroke="#fff" stroke-width="6" stroke-linecap="round"/><circle cx="44" cy="32" r="9" fill="#fff"/><circle cx="44" cy="60" r="9" fill="#fff"/><circle cx="44" cy="88" r="8" fill="#E8441F" stroke="#fff" stroke-width="5"/><path d="M62 32h26M62 60h18" stroke="#fff" stroke-width="7" stroke-linecap="round"/><path d="M62 88h22" stroke="#fff" stroke-width="7" stroke-linecap="round" opacity=".45"/></svg></div>
-  <div class="who"><h1 id="name">Boshqaruv paneli</h1><p id="sub">SMM agent</p></div>
+  <button class="who" id="who" type="button" aria-haspopup="dialog" aria-label="Kanalni tanlash">
+    <h1><span id="name">Boshqaruv paneli</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></h1>
+    <p id="sub">SMM agent</p>
+  </button>
   <button class="icon-btn" id="refresh" aria-label="Yangilash"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg></button>
 </header>
 <main id="main"><div class="loading">Yuklanmoqda…</div></main>
@@ -280,10 +307,15 @@
     try { tg.HapticFeedback.notificationOccurred(kind); } catch (e) { /* brauzerda yo'q */ }
   }
 
+  // Tanlangan kanal (bir nechta kanal ulangan bo'lsa). Server faqat egasining kanalini qabul qiladi.
+  var CH_KEY = "panel_channel";
+  var channel = "";
+  try { channel = localStorage.getItem(CH_KEY) || ""; } catch (e) { /* yopiq */ }
+
   function api(path, body) {
     return fetch(path, {
       method: body ? "POST" : "GET",
-      headers: { "X-Telegram-Init-Data": (tg && tg.initData) || "", "Content-Type": "application/json" },
+      headers: { "X-Telegram-Init-Data": (tg && tg.initData) || "", "Content-Type": "application/json", "X-Channel": channel },
       body: body ? JSON.stringify(body) : undefined
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (data) {
@@ -436,6 +468,11 @@
         h("div", { class: "title" }, "Bugun " + tl.length + " ta chiqish"),
         h("div", { class: "bars" }, segs, h("b", null, done + "/" + tl.length + " chiqdi")),
         h("div", { class: "tl" }, tl.map(tlRow))
+      ] : state.tenant.status === "setup" || state.tenant.status === "expired" ? [
+        h("div", { class: "title" }, "Postlar to'xtab turibdi"),
+        h("div", { class: "card", style: "margin-top:14px;color:var(--hint);font-size:15px" },
+          state.tenant.status === "setup" ? "Brend anketasini to'ldirganingizdan keyin jadval bo'yicha postlar chiqa boshlaydi."
+            : "Obuna muddati tugagan. Uzaytirsangiz, postlar jadval bo'yicha davom etadi.")
       ] : [
         h("div", { class: "title" }, "Avtomatik postlar o'chiq"),
         h("div", { class: "card", style: "margin-top:14px" },
@@ -1007,6 +1044,10 @@
     api("/api/summary").then(function (d) {
       var firstLoad = !state;
       state = d;
+      if (d.tenant && String(d.tenant.id) !== channel) {  // tanlangan kanal o'chirilgan bo'lsa, server boshqasini beradi
+        channel = String(d.tenant.id);
+        try { localStorage.setItem(CH_KEY, channel); } catch (e) { /* yopiq */ }
+      }
       if (firstLoad) {
         var hash = (location.hash || "").slice(1);
         if (VIEWS[hash]) tab = hash;
@@ -1026,6 +1067,45 @@
     render();
   });
   document.getElementById("refresh").addEventListener("click", function () { haptic("success"); load(); });
+
+  var STATUS_NAME = { trial: ["ok", "Sinov"], active: ["ok", "Faol"], setup: ["warn", "Anketa kerak"], expired: ["err", "Muddati tugagan"] };
+
+  function closeSheet() { var el = document.getElementById("sheet"); if (el) el.remove(); }
+
+  function switchChannel(id) {
+    closeSheet();
+    if (String(id) === channel) return;
+    channel = String(id);
+    try { localStorage.setItem(CH_KEY, channel); } catch (e) { /* yopiq */ }
+    haptic("success");
+    tab = "today";
+    main.textContent = "";
+    main.appendChild(h("div", { class: "loading" }, "Yuklanmoqda…"));
+    window.scrollTo(0, 0);
+    load();
+  }
+
+  function openSheet() {
+    if (!state || state.onboarding || document.getElementById("sheet")) return;
+    var list = state.channels || [];
+    var box = h("div", { class: "box", role: "dialog", "aria-label": "Kanallarim" },
+      h("div", { class: "grab" }),
+      h("h3", null, "Kanallarim"),
+      list.map(function (c) {
+        var st = STATUS_NAME[c.status] || ["", c.status];
+        var on = String(c.id) === channel;
+        return h("button", { class: "ch" + (on ? " on" : ""), "aria-current": on ? "true" : null, onclick: function () { switchChannel(c.id); } },
+          h("span", { class: "in", "aria-hidden": "true" }, (c.title || "?").replace(/^[^0-9A-Za-z\u0400-\u04FF]+/, "").charAt(0).toUpperCase() || "#"),
+          h("span", { class: "tx" }, h("b", null, c.title || c.ref), h("small", null, c.ref || "")),
+          h("span", { class: "badge " + st[0] }, st[1]));
+      }),
+      state.add_channel_link ? h("button", { class: "btn ghost", style: "margin-top:12px", onclick: function () { closeSheet(); openLink(state.add_channel_link); } },
+        "Yangi kanal ulash") : null,
+      h("p", { class: "note" }, "Har bir kanalning jadvali, brendi va obunasi alohida. Hammasi bir vaqtda ishlaydi, panelda esa tanlangani ko'rinadi."));
+    document.body.appendChild(h("div", { id: "sheet" }, h("div", { class: "bg", onclick: closeSheet }), box));
+  }
+
+  document.getElementById("who").addEventListener("click", openSheet);
   load();
 })();
 </script>

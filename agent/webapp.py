@@ -67,7 +67,8 @@ class Panel:
         except Exception as e:
             replies, counts = [], {"total": 0, "replied": 0, "silent": 0, "escalated": 0, "error": 0}
             db_error = "Bazaga ulanib bo'lmadi: " + (str(e).splitlines()[0][:150] if str(e) else type(e).__name__)
-        on = cfg["auto_posts"] and cfg["schedule"]
+        # jadval faqat post chiqa oladigan kanalda: anketasiz (setup) yoki muddati tugaganda postlar chiqmaydi
+        on = cfg["auto_posts"] and cfg["schedule"] and t.status in ("trial", "active")
         posts = self.db.posts(t.id, 30)
         today = local_day()
         return {
@@ -78,7 +79,7 @@ class Panel:
             "settings": cfg,
             "today": {
                 "posts": self.db.posts_today(t.id),
-                "posts_planned": len(cfg["schedule"]) if cfg["auto_posts"] else 0,
+                "posts_planned": len(cfg["schedule"]) if on else 0,
                 "next_post": schedule.next_post_time(cfg["schedule"]) if on else None,
                 "replies": counts,
                 "timeline": self._timeline(t, cfg) if on else [],
@@ -246,7 +247,17 @@ class Panel:
         except Exception as e:
             self.bot.notify(t.owner_id, f"⚠️ Paneldan buyruq bajarilmadi: {str(e)[:300]}")
 
-    def handle(self, user_id: int, method: str, path: str, body: dict | None) -> tuple[int, dict]:
+    def pick_tenant(self, user_id: int, channel) -> tuple[Tenant | None, list[Tenant]]:
+        """Panelda tanlangan kanal: X-Channel (tenant id) egasiga tegishli bo'lsa o'sha, aks holda oxirgi ulangani."""
+        mine = self.db.tenants_by_owner(user_id)
+        try:
+            want = int(channel) if channel not in (None, "") else None
+        except (TypeError, ValueError):
+            want = None
+        chosen = next((t for t in mine if t.id == want), None)
+        return (chosen or (mine[0] if mine else None)), mine
+
+    def handle(self, user_id: int, method: str, path: str, body: dict | None, channel=None) -> tuple[int, dict]:
         if path.startswith("/api/admin/"):
             if user_id != self.bot.admin:
                 return 403, {"error": "Faqat platforma egasi uchun"}
@@ -260,9 +271,13 @@ class Panel:
                 return 200, admin()
             except ValueError as e:
                 return 400, {"error": str(e)}
-        t = self.db.tenant_by_owner(user_id)
+        t, mine = self.pick_tenant(user_id, channel)
         if (method, path) == ("GET", "/api/summary"):
-            return 200, self.summary(t, user_id)
+            data = self.summary(t, user_id)
+            data["channels"] = [{"id": x.id, "title": x.channel_title or x.channel_ref, "ref": x.channel_ref,
+                                 "status": x.status} for x in mine]
+            data["add_channel_link"] = self.bot.channel_link() if self.bot.username else ""
+            return 200, data
         routes = {("POST", "/api/settings"): self.update_settings, ("POST", "/api/brand"): self.save_brand,
                   ("POST", "/api/post"): self.post_now, ("POST", "/api/draft"): self.draft,
                   ("POST", "/api/order"): self.order}

@@ -239,6 +239,12 @@ class DB:
             return s.scalar(select(Tenant).where(Tenant.owner_id == owner_id, Tenant.removed.is_(False))
                             .order_by(Tenant.id.desc()))
 
+    def tenants_by_owner(self, owner_id: int) -> list[Tenant]:
+        """Egasining barcha ulangan kanallari, oxirgi ulangani birinchi."""
+        with self.session() as s:
+            return list(s.scalars(select(Tenant).where(Tenant.owner_id == owner_id, Tenant.removed.is_(False))
+                                  .order_by(Tenant.id.desc())))
+
     def tenants(self) -> list[Tenant]:
         with self.session() as s:
             return list(s.scalars(select(Tenant).order_by(Tenant.id)))

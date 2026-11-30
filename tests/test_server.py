@@ -300,3 +300,22 @@ def test_day_timeline_statuses():
     assert rows[0]["preview"] == "Logarifm" and rows[3]["minutes"] == 30
     due = schedule.day_timeline(sched, posts, at("13:10"))
     assert [(r["time"], r["status"], r["next"]) for r in due][3] == ("13:00", "due", True)
+
+
+def test_panel_switches_between_owner_channels(db):
+    first = make_tenant(db)
+    second = make_tenant(db, channel=-7, group=-8, username="ikkinchi")
+    stranger = make_tenant(db, owner=333, channel=-3, group=-4, username="begona")
+    p = webapp.Panel(FakeBot(), db, ThreadPoolExecutor(1))
+
+    s = p.handle(OWNER, "GET", "/api/summary", None)[1]
+    assert s["tenant"]["id"] == second.id  # tanlanmagan bo'lsa: oxirgi ulangani
+    assert [c["id"] for c in s["channels"]] == [second.id, first.id]
+    assert p.handle(OWNER, "GET", "/api/summary", None, str(first.id))[1]["tenant"]["id"] == first.id
+    # begona kanal yoki noto'g'ri qiymat: o'ziniki (oxirgisi) qaytadi, begonasi hech qachon emas
+    assert p.handle(OWNER, "GET", "/api/summary", None, str(stranger.id))[1]["tenant"]["id"] == second.id
+    assert p.handle(OWNER, "GET", "/api/summary", None, "abc")[1]["tenant"]["id"] == second.id
+    # o'zgarishlar tanlangan kanalga yoziladi
+    assert p.handle(OWNER, "POST", "/api/settings", {"auto_posts": False}, str(first.id))[0] == 200
+    assert db.get_tenant(first.id).settings.get("auto_posts") is False
+    assert db.get_tenant(second.id).settings.get("auto_posts") is not False

@@ -164,7 +164,7 @@ def make_handler(app: App, secret: str, panel=None, token: str = "", payme=None)
             if not user:
                 return self._json(401, {"error": "Panelni Telegram'dagi bot orqali oching"})
             try:
-                code, data = panel.handle(user["id"], method, path, body)
+                code, data = panel.handle(user["id"], method, path, body, self.headers.get("X-Channel"))
             except Exception as e:
                 log.exception("Panel so'rovi bajarilmadi")
                 code, data = 500, {"error": str(e)[:300]}
