@@ -273,6 +273,8 @@
     tg.ready();
     tg.expand();
     try { tg.setHeaderColor("#F5F6FA"); tg.setBackgroundColor("#F5F6FA"); tg.setBottomBarColor("#FFFFFF"); } catch (e) { /* eski Telegram */ }
+    // Yopishda Telegram "Yopmoqchimisiz?" deb so'raydi (tasodifan surib yuborilganda panel yopilib qolmasin)
+    try { if (tg.isVersionAtLeast && tg.isVersionAtLeast("6.2")) tg.enableClosingConfirmation(); } catch (e) { /* eski Telegram */ }
   }
   var state = null;
   var tab = "today";
