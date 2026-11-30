@@ -686,7 +686,7 @@
         state.tenant.status = d.status; state.tenant.until = d.until;
         haptic("success");
         toast(first ? "🎉 Bepul sinov boshlandi!" : "Saqlandi ✅");
-        if (first) go("settings");
+        if (first) { tab = "today"; window.scrollTo(0, 0); load(); }
       }).catch(function (e) { haptic("error"); toast(e.message); }).then(function () { save.disabled = false; });
     });
     return [
@@ -884,7 +884,7 @@
   var NAV_OF = { brand: "more", billing: "more", admin: "more" };
   var PAGE_TITLE = { brand: "Brend", billing: "Obuna", admin: "Admin" };
 
-  function goBack() { go(NAV_OF[tab] || "today"); }
+  function goBack() { if (document.getElementById("tour")) return; go(NAV_OF[tab] || "today"); }
 
   function backBar() {
     return h("div", { class: "back" },
@@ -947,7 +947,7 @@
   }
 
   // ---------- Tanishtiruv (birinchi kirishda bir marta) ----------
-  var TOUR_KEY = "panel_tour_v1";
+  var TOUR_KEY = "panel_tour_v2";
   var TOUR = [
     { hello: true, title: "Panelga xush kelibsiz", text: "Kanalingiz shu yerdan boshqariladi. Asosiy qismlarni 1 daqiqada ko'rsatib beraman." },
     { el: ".tl", fb: ".title", title: "Bugungi jadval", text: "Kun davomida chiqadigan har bir post va test vaqti bilan. Chiqqanlari qora, rejadagilari kesik chiziqli." },
@@ -956,8 +956,9 @@
     { el: '#tabs [data-tab="posts"]', title: "Postlar", text: "Kanalga chiqqan oxirgi postlar. Mavzu yozsangiz, agent qoralama tayyorlab, bot chatiga yuboradi." },
     { el: '#tabs [data-tab="replies"]', title: "Izohlar", text: "Bot post ostidagi savollarga qanday javob berganini ko'rasiz." },
     { el: '#tabs [data-tab="settings"]', title: "Jadval", text: "Post vaqtlari va turi (post yoki test), avtomatik postlar va izohlarga javobni yoqish." },
-    { el: '#tabs [data-tab="more"]', title: "Ko'proq", text: "Brend anketasi (agent sizning uslubingizda yozishi uchun), obuna va tariflar." },
-    { hello: true, done: true, title: "Tayyor", text: "Shu tanishtiruvni istalgan payt «Ko'proq» bo'limidan qayta ko'rishingiz mumkin." }
+    { el: '#tabs [data-tab="more"]', title: "Ko'proq", text: "Brend anketasi (agent sizning uslubingizda yozishi uchun), obuna va tariflar, kanalni uzish." },
+    { el: "#who", title: "Kanallaringiz", text: "Kanal nomini bossangiz, barcha kanallaringiz chiqadi. Har birining jadvali va obunasi alohida, panelda tanlangani ko'rinadi." },
+    { hello: true, done: true, title: "Tayyor", text: "Postlar jadval bo'yicha o'zi chiqadi. Tanishtiruvni istalgan payt «Ko'proq» bo'limidan qayta ko'rishingiz mumkin." }
   ];
   var tourChecked = false;
 
@@ -978,8 +979,12 @@
     try { if (tg && tg.CloudStorage && tg.isVersionAtLeast && tg.isVersionAtLeast("6.9")) tg.CloudStorage.setItem(TOUR_KEY, "1"); } catch (e) { /* eski Telegram */ }
   }
 
+  function tourReady() {
+    return !!(state && !state.onboarding && state.tenant && (state.tenant.status === "trial" || state.tenant.status === "active"));
+  }
+
   function maybeTour() {
-    if (tourChecked || tab !== "today" || !state || state.onboarding) return;
+    if (tourChecked || tab !== "today" || !tourReady()) return;
     tourChecked = true;
     tourSeen(function (seen) { if (!seen && tab === "today") setTimeout(startTour, 400); });
   }
@@ -993,11 +998,13 @@
     var root = h("div", { id: "tour" }, shade, spot, tip);
     document.body.appendChild(root);
     document.body.style.overflow = "hidden";
+    try { tg.BackButton.hide(); } catch (e) { /* brauzerda yo'q */ }
 
     function close() {
       markTourSeen();
       document.body.style.overflow = "";
       root.remove();
+      syncBackButton();
     }
 
     function place(target) {
@@ -1029,8 +1036,8 @@
       tip.appendChild(h("h3", null, st.title));
       tip.appendChild(h("p", null, st.text));
       tip.appendChild(st.hello
-        ? h("div", { class: "foot" }, next, i === 0 ? h("button", { class: "skip", onclick: close }, "Keyinroq") : null)
-        : h("div", { class: "foot" }, dots, h("button", { class: "skip", onclick: close }, "O'tkazish"), next));
+        ? h("div", { class: "foot" }, next)
+        : h("div", { class: "foot" }, dots, h("button", { class: "skip", onclick: function () { i--; show(); } }, "Ortga"), next));
       if (st.hello) {
         spot.className = "spot none"; shade.className = "shade on";
         tip.style.top = ""; tip.style.bottom = "50%"; tip.style.transform = "";
