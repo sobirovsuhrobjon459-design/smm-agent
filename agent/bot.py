@@ -132,27 +132,35 @@ class Bot:
         return [photo, self.tg.send_html(chat_id, text, reply_markup=keyboard, reply_to=photo["message_id"])]
 
     def _deliver_quiz(self, quiz: dict, chat_id, t: Tenant, keyboard=None) -> list[dict]:
+        """Test bitta xabar: rasm (savol va variantlar) so'rovnomaning o'zida (Bot API 10.0, sendPoll media).
+        Telegram rad etsa, eski usul: rasm alohida, so'rovnoma unga javob sifatida."""
         quiz_topic = _clip(quiz.get("topic", ""), 40)
         tag = re.sub(r"[^0-9a-z_]", "", (quiz.get("hashtag") or "").lower())
-        caption = (f"🧮 <b>Test</b> · {html.escape(quiz_topic)}\n\n"
-                   "✍️ Avval o'zingiz yeching, keyin javobni pastda belgilang. Savol bo'lsa, izohda yozing.\n\n"
-                   + (f"#{tag} " if tag else "") + "#test")
         name, handle = self._card(t)
-        sent = []
+        poll = dict(options=[{"text": _clip(o, 100)} for o in quiz["poll_options"]],
+                    type="quiz", correct_option_id=int(quiz["correct"]),
+                    explanation=_clip(quiz.get("explanation", ""), 200) or None, is_anonymous=True, reply_markup=keyboard)
         try:
             png = images.quiz_card(quiz["question"], quiz["options"], quiz_topic, name, handle)
-            sent.append(self.tg.send_photo(chat_id, png, caption=caption))
-            question = POLL_QUESTION
         except Exception:
             log.exception("Test rasmi chizilmadi, savol so'rovnoma matniga yoziladi")
-            question = _clip(re.sub(r"\$[^$]*\$", lambda m: images._plain_math(m[0]), quiz["question"]), 300)
-        sent.append(self.tg.call(
-            "sendPoll", chat_id=chat_id, question=question,
-            options=[{"text": _clip(o, 100)} for o in quiz["poll_options"]],
-            type="quiz", correct_option_id=int(quiz["correct"]),
-            explanation=_clip(quiz.get("explanation", ""), 200) or None, is_anonymous=True,
-            reply_parameters={"message_id": sent[0]["message_id"]} if sent else None, reply_markup=keyboard))
-        return sent
+            png = None
+        if png:
+            question = _clip(f"🧮 Test · {quiz_topic}\n{POLL_QUESTION}", 300)
+            try:
+                return [self.tg.call_files("sendPoll", {"card": ("test.png", png, "image/png")}, chat_id=chat_id,
+                                           question=question, media={"type": "photo", "media": "attach://card"},
+                                           **poll)]
+            except TelegramError:
+                log.exception("Rasmli so'rovnoma yuborilmadi, rasm va so'rovnoma alohida yuboriladi")
+            caption = (f"🧮 <b>Test</b> · {html.escape(quiz_topic)}\n\n"
+                       "✍️ Avval o'zingiz yeching, keyin javobni pastda belgilang. Savol bo'lsa, izohda yozing.\n\n"
+                       + (f"#{tag} " if tag else "") + "#test")
+            first = self.tg.send_photo(chat_id, png, caption=caption)
+            return [first, self.tg.call("sendPoll", chat_id=chat_id, question=POLL_QUESTION,
+                                        reply_parameters={"message_id": first["message_id"]}, **poll)]
+        question = _clip(re.sub(r"\$[^$]*\$", lambda m: images._plain_math(m[0]), quiz["question"]), 300)
+        return [self.tg.call("sendPoll", chat_id=chat_id, question=question, **poll)]
 
     def _make_quiz(self, t: Tenant, topic: str | None) -> tuple[dict, str | None]:
         """Test tuzadi va mustaqil tekshiradi. Ikki urinishda ham mos kelmasa, ogohlantirish qaytaradi."""
@@ -227,9 +235,11 @@ class Bot:
             parts.append(_photo_part(msg))
         elif msg.get("poll"):
             p = msg["poll"]
+            photo = ((p.get("media") or {}).get("photo") or [{}])[-1].get("file_id")  # rasmli so'rovnoma (Bot API 10.0)
             parts.append({"type": "poll", "question": p["question"], "options": [o["text"] for o in p["options"]],
                           "quiz": p.get("type") == "quiz", "correct": p.get("correct_option_id"),
-                          "explanation": p.get("explanation"), "explanation_entities": p.get("explanation_entities")})
+                          "explanation": p.get("explanation"), "explanation_entities": p.get("explanation_entities"),
+                          "photo": photo})
         elif msg.get("text"):
             parts.append({"type": "text", "text": msg["text"], "entities": msg.get("entities")})
         return parts
@@ -247,6 +257,7 @@ class Bot:
             else:
                 quiz = part.get("quiz") and part.get("correct") is not None
                 m = self.tg.call("sendPoll", chat_id=t.channel_id, question=part["question"],
+                                 media={"type": "photo", "media": part["photo"]} if part.get("photo") else None,
                                  options=[{"text": o} for o in part["options"]], is_anonymous=True,
                                  type="quiz" if quiz else "regular",
                                  correct_option_id=part.get("correct") if quiz else None,

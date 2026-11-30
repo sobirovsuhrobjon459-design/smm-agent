@@ -73,8 +73,13 @@ class FakeTG:
         self.mid += 1
         return {"message_id": self.mid}
 
+    fail_poll_media = False  # True: Telegram rasmli so'rovnomani rad etgandek
+
     def call_files(self, method, files, **p):
-        assert files["photo"][1][:8] == b"\x89PNG\r\n\x1a\n"
+        assert all(f[1][:8] == b"\x89PNG\r\n\x1a\n" for f in files.values())
+        if method == "sendPoll" and self.fail_poll_media:
+            self.calls.append((method + "!", p))
+            raise TelegramError("sendPoll: Bad Request: media not supported")
         return self.call(method, _file=True, **p)
 
     def download(self, file_id):

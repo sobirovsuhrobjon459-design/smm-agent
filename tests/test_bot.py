@@ -59,12 +59,23 @@ def test_auto_post_uses_tenant_brand_and_records_cost(world):
     assert world.db.cost_since("2000-01-01", world.t.id) == pytest.approx((1000 * 0.10 + 500 * 0.50) / 1e6)
 
 
-def test_auto_quiz_publishes_image_and_quiz_with_answer_details(world):
+def test_auto_quiz_is_one_message_poll_with_image(world):
     assert world.bot.auto_post(world.t, "test") == "test"
     pollp, = world.tg.sent("sendPoll", chat_id=CHANNEL)
-    assert pollp["type"] == "quiz" and pollp["correct_option_id"] == 1 and pollp["reply_parameters"]
+    assert pollp["_file"] and pollp["media"] == {"type": "photo", "media": "attach://card"}
+    assert pollp["type"] == "quiz" and pollp["correct_option_id"] == 1 and "Logarifm" in pollp["question"]
+    assert not world.tg.sent("sendPhoto") and not pollp.get("reply_parameters")
     p, = world.db.posts(world.t.id)
-    assert p.kind == "test" and p.details["togri_javob"] == "B" and p.mids == [101, 102]
+    assert p.kind == "test" and p.details["togri_javob"] == "B" and p.mids == [101]
+
+
+def test_auto_quiz_falls_back_to_image_then_poll(world):
+    world.tg.fail_poll_media = True  # Telegram rasmli so'rovnomani qabul qilmasa
+    assert world.bot.auto_post(world.t, "test") == "test"
+    photo, = world.tg.sent("sendPhoto", chat_id=CHANNEL)
+    pollp, = world.tg.sent("sendPoll", chat_id=CHANNEL)
+    assert pollp["reply_parameters"] == {"message_id": 101} and "media" not in pollp
+    assert world.db.posts(world.t.id)[0].mids == [101, 102]
 
 
 def test_auto_quiz_failing_verification_is_replaced_by_post(world):
@@ -163,6 +174,15 @@ def test_publish_quiz_draft(world):
     pollp, = world.tg.sent("sendPoll", chat_id=CHANNEL)
     assert photo["photo"] == "BIG" and pollp["correct_option_id"] == 1
     assert world.db.posts(world.t.id)[0].kind == "test"
+
+
+def test_publish_quiz_draft_with_image_inside_poll(world):
+    msg = quiz_msg()
+    del msg["reply_to_message"]
+    msg["poll"]["media"] = {"photo": [{"file_id": "SMALL"}, {"file_id": "CARD"}]}
+    world.bot.handle(press("now", msg=msg))
+    pollp, = world.tg.sent("sendPoll", chat_id=CHANNEL)
+    assert pollp["media"] == {"type": "photo", "media": "CARD"} and not world.tg.sent("sendPhoto", chat_id=CHANNEL)
 
 
 def test_redo_and_reject(world):
