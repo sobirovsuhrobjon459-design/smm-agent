@@ -2,6 +2,7 @@
 
 Har bir so'rovda Telegram imzolagan initData tekshiriladi; foydalanuvchi faqat o'z kanalini ko'radi.
 """
+from datetime import timedelta
 import hashlib
 import hmac
 import json
@@ -159,6 +160,8 @@ class Panel:
                          "owner_id": t.owner_id, "status": t.status, "plan": plans.get(t.plan_code, ""),
                          "until": schedule.fmt_date(t.active_until) if t.active_until else None,
                          "posts_today": self.db.posts_today(t.id), "cost_month": round(costs.get(t.id, 0.0), 2),
+                         # qo'lda berilgan muddat: to'lovsiz paid_until (eski +30/+7 tugmalaridan qolgan)
+                         "manual": bool(t.paid_until) and not self.db.has_paid_orders(t.id),
                          "link": f"https://t.me/{t.channel_username}" if t.channel_username else ""}
                         for t in reversed(tenants)],
             "plans": [{**_plan_view(p), "active": p.active} for p in self.db.plans()],
@@ -205,6 +208,24 @@ class Panel:
         if days > 0:
             self.bot.notify(t.owner_id, f"✅ Obunangiz uzaytirildi: {schedule.fmt_date(t.active_until)}gacha. Rahmat!")
         return {"until": schedule.fmt_date(t.active_until), "status": t.status}
+
+    def admin_reset(self, body: dict) -> dict:
+        """Qo'lda berilgan muddatni bekor qiladi: kanal oddiy sinov tartibiga qaytadi.
+        To'lov qilingan kanalda ishlamaydi (sotib olingan muddat o'chmasligi uchun)."""
+        try:
+            tid = int((body or {}).get("tenant_id"))
+        except (TypeError, ValueError):
+            raise ValueError("tenant_id son bo'lishi kerak")
+        t = self.db.get_tenant(tid)
+        if not t:
+            raise ValueError("Mijoz topilmadi")
+        if self.db.has_paid_orders(t.id):
+            raise ValueError("Bu kanal uchun to'lov qilingan: muddatni bekor qilib bo'lmaydi")
+        fields = {"paid_until": None, "plan_code": None}
+        if brandmod.is_complete(t.brand) and t.trial_until is None:  # anketa bor, sinov hali boshlanmagan
+            fields["trial_until"] = now() + timedelta(days=billing.TRIAL_DAYS)
+        t = self.db.update_tenant(t.id, **fields)
+        return {"status": t.status, "until": schedule.fmt_date(t.active_until) if t.active_until else None}
 
     def admin_payme(self, body: dict) -> dict:
         return {"payme": billing.save_payme_settings(self.db, body or {})}
@@ -276,6 +297,7 @@ class Panel:
             admin = {("GET", "/api/admin/summary"): lambda: self.admin_summary(),
                      ("POST", "/api/admin/plan"): lambda: self.admin_plan(body),
                      ("POST", "/api/admin/extend"): lambda: self.admin_extend(body),
+                     ("POST", "/api/admin/reset"): lambda: self.admin_reset(body),
                      ("POST", "/api/admin/payme"): lambda: self.admin_payme(body)}.get((method, path))
             if not admin:
                 return 404, {"error": "topilmadi"}

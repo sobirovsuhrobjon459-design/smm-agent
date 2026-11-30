@@ -799,6 +799,15 @@
         h("div", { class: "q" }, t.title + " (" + t.ref + ")"),
         h("div", { class: "meta", style: "margin-top:4px" }, h("span", null, "Egasi: " + (t.owner || t.owner_id)),
           h("span", null, "Bugun: " + t.posts_today + " post"), h("span", null, "Xarajat: $" + t.cost_month.toFixed(2))),
+        t.manual ? h("div", { class: "banner warn", style: "margin-top:10px;font-size:14px" },
+          "Muddat qo'lda berilgan (to'lovsiz). Bekor qilinsa, kanal oddiy tartibga qaytadi: anketa to'ldirilgach 3 kunlik sinov.",
+          h("button", { class: "btn line", style: "margin-top:10px;min-height:44px;font-size:15px", onclick: function () {
+            confirmThen("«" + t.title + "»: qo'lda berilgan muddat bekor qilinsinmi?", function () {
+              api("/api/admin/reset", { tenant_id: t.id }).then(function () {
+                haptic("success"); toast("«" + t.title + "» sinov tartibiga qaytdi"); loadAdmin(); load();
+              }).catch(function (e) { haptic("error"); toast(e.message); });
+            });
+          } }, "Sinovga qaytarish")) : null,
         t.link ? h("button", { class: "link", onclick: function () { openLink(t.link); } }, "Kanalni ochish →") : null);
     })) : h("div", { class: "card empty" }, "Hali foydalanuvchi yo'q");
   }

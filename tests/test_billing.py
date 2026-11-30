@@ -190,3 +190,26 @@ def test_admin_section(setup):
     assert any(c == OWNER and "uzaytirildi" in x for c, x in bot.notes)
     panel.handle(ADMIN, "POST", "/api/admin/payme", {"merchant_id": "m999", "key": ""})
     assert billing.payme_settings(db)["merchant_id"] == "m999" and billing.payme_settings(db)["key"] == KEY
+
+
+def test_admin_resets_manual_period_but_not_paid(setup):
+    db, t, p, _ = setup
+    panel = webapp.Panel(FakeBot(), db, ThreadPoolExecutor(1))
+    blank = db.link_channel(-50, OWNER, title="MY BAZA")[0]
+    db.extend(blank.id, 74)  # eski +30/+7 tugmalaridan qolgan muddat, anketa yo'q
+    row = next(x for x in panel.handle(ADMIN, "GET", "/api/admin/summary", None)[1]["tenants"] if x["id"] == blank.id)
+    assert row["manual"] is True
+    assert panel.handle(OWNER, "POST", "/api/admin/reset", {"tenant_id": blank.id})[0] == 403
+    code, d = panel.handle(ADMIN, "POST", "/api/admin/reset", {"tenant_id": blank.id})
+    assert code == 200 and d["status"] == "setup" and d["until"] is None
+    b = db.get_tenant(blank.id)
+    assert b.paid_until is None and b.plan_code is None and billing.limits(db, b)["code"] == "trial"
+    db.save_brand(b.id, {"subject": "Matematika", "audience": "Abituriyentlar"})
+    b = db.get_tenant(b.id)  # anketa to'ldirilgach oddiy 3 kunlik sinov boshlanadi
+    assert b.status == "trial" and billing.limits(db, b)["posts_per_day"] == 2
+    # to'langan kanalning muddati o'chirilmaydi
+    o = db.create_order(t.id, "start", 1, 49_000)
+    rpc(p, "CreateTransaction", {"id": "r1", "amount": 4_900_000, "account": {"order_id": o.ref}})
+    rpc(p, "PerformTransaction", {"id": "r1"})
+    assert panel.handle(ADMIN, "POST", "/api/admin/reset", {"tenant_id": t.id})[0] == 400
+    assert db.get_tenant(t.id).paid_until is not None

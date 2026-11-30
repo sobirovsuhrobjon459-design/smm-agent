@@ -481,6 +481,10 @@ class DB:
                 q = q.where(Order.tenant_id == tenant_id)
             return list(s.scalars(q))
 
+    def has_paid_orders(self, tenant_id: int) -> bool:
+        with self.session() as s:
+            return s.scalar(select(Order.id).where(Order.tenant_id == tenant_id, Order.status == "paid").limit(1)) is not None
+
     def revenue_since(self, since: datetime) -> int:
         with self.session() as s:
             rows = s.scalars(select(Order).where(Order.status == "paid"))
