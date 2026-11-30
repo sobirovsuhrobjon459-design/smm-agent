@@ -704,13 +704,21 @@
       }).catch(function (e) { haptic("error"); toast(e.message); }).then(function () { pay.disabled = false; });
     });
     draw();
-    var cur = b.status === "trial" ? "🎁 Bepul sinov" : b.status === "active" ? "✅ " + b.plan.name
-      : b.status === "setup" ? "⚙️ Brend anketasi to'ldirilmagan" : "⛔ Muddati tugagan";
+    // Sarlavhada doim tarif nomi; holat alohida belgida (avval "setup"da tarif o'rniga holat yozilardi)
+    var badge = b.status === "trial" ? ["ok", "Sinov"] : b.status === "active" ? ["ok", "Faol"]
+      : b.status === "setup" ? ["warn", "Brend anketasi to'ldirilmagan"] : ["err", "Muddati tugagan"];
+    var noPlan = b.plan.code === "owner";
     return [
       h("h2", null, "Hozirgi holat"),
-      h("div", { class: "card" }, h("div", { class: "t", style: "font-weight:700" }, cur),
+      h("div", { class: "card" },
+        h("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
+          h("div", { class: "t", style: "font-weight:700;font-size:17px" }, b.plan.name), h("span", { class: "badge " + badge[0] }, badge[1])),
         h("div", { class: "note", style: "margin:4px 0 0" }, (b.until ? b.until + "gacha · " : "") +
-          "kuniga " + b.plan.posts_per_day + " tagacha post, " + b.plan.replies_per_day + " ta izohga javob")),
+          "kuniga " + b.plan.posts_per_day + " tagacha post, " + b.plan.replies_per_day + " ta izohga javob"),
+        noPlan ? h("div", { class: "note", style: "margin:8px 0 0" },
+          "Tarif biriktirilmagan: muddat admin panelidan tarifsiz uzaytirilgan. Bunday kanal cheklovsiz ishlaydi, " +
+          "kuniga " + b.plan.posts_per_day + " ta esa jadvalga qo'shish mumkin bo'lgan eng ko'p vaqt.") : null,
+        b.status === "setup" ? h("button", { class: "link", onclick: function () { go("brand"); } }, "Brend anketasini to'ldirish →") : null),
       h("h2", null, "Tarif tanlang"), cards,
       h("h2", null, "Muddat"), h("div", { class: "card" }, monthsBox),
       h("div", { style: "margin-top:16px" }, pay),
