@@ -55,10 +55,16 @@ def text(brand: dict, channel_title: str = "", channel_username: str = "") -> st
              f"- Auditoriya: {brand.get('audience', '')}"]
     if brand.get("goal"):
         lines.append(f"- Maqsad: {brand['goal']}")
-    lines += ["", "## Mavzular", f"- {brand.get('topics') or brand.get('subject', '')} (fan dasturi bo'yicha)", "",
-              "## Post turlari (almashtirib turing)",
-              "- Masala yoki savol + bosqichma-bosqich yechim",
-              "- Mavzu bo'yicha qisqa qoida + bitta misol",
+    subject, topics = brand.get("subject", ""), brand.get("topics", "")
+    # "Barcha mavzular" kabi umumiy yozuv fansiz qolmasin: mavzular doim fan nomi bilan
+    lines += ["", "## Mavzular", f"- {subject}: {topics} (fan dasturi bo'yicha)" if topics and subject
+              else f"- {topics or subject} (fan dasturi bo'yicha)", "",
+              "## Post turlari (almashtirib turing)"]
+    if is_stem(brand):
+        lines += ["- Masala yoki savol + bosqichma-bosqich yechim"]
+    else:  # aniq bo'lmagan fanlarda "masala yechimi" AI'ni matematikaga tortadi
+        lines += [f"- {brand.get('subject') or 'Fan'} bo'yicha savol va uning izohli javobi"]
+    lines += ["- Mavzu bo'yicha qisqa qoida + bitta misol",
               "- O'quvchilar ko'p yo'l qo'yadigan xato va uni oldini olish",
               "- Imtihonga tayyorlanish bo'yicha amaliy maslahat", "",
               "## Ohang va uslub",

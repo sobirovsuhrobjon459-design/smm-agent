@@ -269,3 +269,25 @@ def test_bad_html_falls_back_to_plain_text():
     tg.send_html(1, "<b>Salom &amp; xayr")
     assert calls[-1]["text"] == "Salom & xayr" and "parse_mode" not in calls[-1]
     assert strip_html('<a href="x">havola</a> &lt;3') == "havola <3"
+
+
+def test_non_stem_channel_gets_no_math_rules():
+    """Ona tili kanaliga matematik qoidalar (grafik, LaTeX, "masala") berilmaydi va fan qat'iy belgilanadi."""
+    from agent import writer
+
+    ona = {"name": "Muhriddin Halilov", "subject": "Ona tili", "audience": "abituriyentlar", "topics": "Barcha mavzular"}
+    ai = FakeAI()
+    with writer.for_brand(brandmod.text(ona, "Sinov kanal-1"), subject="Ona tili", stem=brandmod.is_stem(ona)):
+        writer.write_post(client=ai)
+        writer.write_quiz(client=ai)
+    post_sys, quiz_sys = ai.systems
+    for sys in (post_sys, quiz_sys):
+        assert "«Ona tili» fani bo'yicha" in sys and "graph" not in sys and "\\frac" not in sys
+        assert "Masala yoki savol" not in sys and "Ona tili: Barcha mavzular" in sys
+    assert 'kind="none"' in post_sys
+
+    mat = {"subject": "Matematika", "audience": "abituriyentlar"}
+    ai = FakeAI()
+    with writer.for_brand(brandmod.text(mat), subject="Matematika", stem=brandmod.is_stem(mat)):
+        writer.write_post(client=ai)
+    assert "kind=\"graph\"" in ai.systems[0] and "«Matematika» fani bo'yicha" in ai.systems[0]

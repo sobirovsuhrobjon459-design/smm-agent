@@ -77,7 +77,9 @@ class Bot:
     def using(self, t: Tenant):
         """Shu mijozning brendi bilan yozish va Claude xarajatini unga yozish."""
         text = brandmod.text(t.brand, t.channel_title, t.channel_username)
-        with writer.for_brand(text, on_usage=lambda m, i, o: self.db.add_usage(t.id, m, i, o)):
+        brand = t.brand or {}
+        with writer.for_brand(text, on_usage=lambda m, i, o: self.db.add_usage(t.id, m, i, o),
+                              subject=brand.get("subject", ""), stem=brandmod.is_stem(brand)):
             yield
 
     def _card(self, t: Tenant) -> tuple[str, str]:

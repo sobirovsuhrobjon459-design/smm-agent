@@ -91,13 +91,29 @@ _ctx: contextvars.ContextVar[dict | None] = contextvars.ContextVar("writer_ctx",
 
 
 @contextlib.contextmanager
-def for_brand(brand_text: str, on_usage=None):
-    """Shu blok ichidagi barcha yozuvlar shu brend uslubida bo'ladi; on_usage(model, kirish, chiqish) xarajatni yozadi."""
-    token = _ctx.set({"brand": brand_text, "on_usage": on_usage})
+def for_brand(brand_text: str, on_usage=None, subject: str = "", stem: bool = True):
+    """Shu blok ichidagi barcha yozuvlar shu brend uslubida bo'ladi; on_usage(model, kirish, chiqish) xarajatni yozadi.
+    subject: brenddagi fan; stem=False bo'lsa (ona tili, ingliz tili, tarix...) matematik qoidalar berilmaydi."""
+    token = _ctx.set({"brand": brand_text, "on_usage": on_usage, "subject": subject.strip(), "stem": stem})
     try:
         yield
     finally:
         _ctx.reset(token)
+
+
+def _stem() -> bool:
+    ctx = _ctx.get()
+    return True if not ctx else ctx.get("stem", True)
+
+
+def _subject_guard() -> str:
+    """Kanal faqat o'z fani bo'yicha yozsin: qoidalardagi misollar boshqa fanga tortib ketmasin."""
+    ctx = _ctx.get()
+    subject = (ctx or {}).get("subject") or ""
+    if not subject:
+        return ""
+    return (f"\n\nMUHIM: bu kanal faqat «{subject}» fani bo'yicha. Har bir post, test, misol va mavzu shu fandan "
+            "bo'lsin; boshqa fanga (masalan, matematikaga) o'tmang, hatto misol sifatida ham.")
 
 
 def _brand_system(extra: str) -> str:
@@ -106,7 +122,7 @@ def _brand_system(extra: str) -> str:
     return (
         "Siz shaxsiy brend uchun Telegram kanal yurituvchi SMM mutaxassissiz. "
         "Postlarni muallifning o'zi yozgandek, uning ovozi va uslubida yozasiz.\n\n"
-        "<brend>\n" + brand_text + "\n</brend>\n\n" + extra
+        "<brend>\n" + brand_text + "\n</brend>\n\n" + extra + _subject_guard()
     )
 
 
@@ -159,7 +175,14 @@ def _recent_block(recent: list[str]) -> str:
     return f"\n\nYaqinda chiqqan postlar (mavzu va boshlanishini takrorlamang):\n{lines}"
 
 
+NO_IMAGE_RULES = """\
+Rasm (image maydoni): bu kanal uchun formula va grafik rasmlari ishlatilmaydi. Har doim kind="none",
+title="", lines=[], functions=[], x_min=-5, x_max=5."""
+
+
 def _post_system() -> str:
+    if not _stem():
+        return _brand_system(FORMAT_RULES + "\n\n" + NO_IMAGE_RULES)
     return _brand_system(FORMAT_RULES + "\n\n" + IMAGE_RULES + "\n\n" + MATH_RULES)
 
 
@@ -207,12 +230,25 @@ Avval savolni o'zingiz oxirigacha yeching va javobni tekshiring. Noto'g'ri varia
 ko'p yo'l qo'yadigan xatolardan kelib chiqsin. Faqat bitta variant to'g'ri bo'lishi shart."""
 
 
+QUIZ_RULES_GENERAL = """\
+Siz brenddagi auditoriya uchun (brend faylidagi fan bo'yicha) test savollari tuzasiz. Maydonlar:
+- question: savol matni (rasmga chiqadi), 350 belgidan oshmasin. Formulalar va $ belgisi ishlatilmaydi.
+- options: 4 ta variant rasm uchun, faqat javobning o'zi, "A)" belgisisiz.
+- poll_options: xuddi shu 4 variant shu tartibda, Telegram so'rovnomasi uchun, har biri 90 belgigacha, "A)" belgisisiz.
+- correct: to'g'ri variant indeksi (0–3). To'g'ri javob o'rnini har safar tasodifiy tanlang.
+- explanation: qisqa izoh, 190 belgigacha (javob belgilangandan keyin ko'rinadi).
+- topic: mavzu nomi (1–3 so'z, shu fandan). hashtag: bitta lotin so'z, # siz.
+Javobni o'zingiz tekshiring. Noto'g'ri variantlar o'quvchilar ko'p yo'l qo'yadigan xatolardan kelib chiqsin.
+Faqat bitta variant to'g'ri bo'lishi shart."""
+
+
 def write_quiz(topic: str | None = None, recent: list[str] | None = None, client=None) -> dict:
     if topic:
         prompt = f"Shu mavzuda bitta test savoli tuzing: {topic}"
     else:
         prompt = "Brend faylidagi mavzulardan birini tanlab, auditoriyaga mos test uslubida bitta savol tuzing."
-    return _call(prompt + _recent_block(recent or []), _brand_system(QUIZ_RULES + "\n\n" + MATH_RULES),
+    rules = QUIZ_RULES + "\n\n" + MATH_RULES if _stem() else QUIZ_RULES_GENERAL
+    return _call(prompt + _recent_block(recent or []), _brand_system(rules),
                  QUIZ_SCHEMA, client)
 
 
