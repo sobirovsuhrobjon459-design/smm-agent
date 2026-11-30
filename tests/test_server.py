@@ -61,6 +61,9 @@ class FakeBot:
     def channel_link(self):
         return "https://t.me/smmaiagent?startchannel"
 
+    def leave(self, chat_id):
+        self.calls.append(("leave", chat_id))
+
     def group_link(self):
         return "https://t.me/smmaiagent?startgroup"
 
@@ -319,3 +322,19 @@ def test_panel_switches_between_owner_channels(db):
     assert p.handle(OWNER, "POST", "/api/settings", {"auto_posts": False}, str(first.id))[0] == 200
     assert db.get_tenant(first.id).settings.get("auto_posts") is False
     assert db.get_tenant(second.id).settings.get("auto_posts") is not False
+
+
+def test_owner_can_disconnect_a_channel(db):
+    keep = make_tenant(db)
+    gone = make_tenant(db, channel=-7, group=-8, username="ikkinchi")
+    bot = FakeBot()
+    p = webapp.Panel(bot, db, ThreadPoolExecutor(1))
+    assert p.handle(OWNER, "POST", "/api/channel/remove", {}, str(gone.id))[0] == 400  # tasdiqsiz uzilmaydi
+    assert p.handle(OWNER, "POST", "/api/channel/remove", {"confirm": True}, str(gone.id))[0] == 200
+    assert db.get_tenant(gone.id).removed and not db.get_tenant(keep.id).removed
+    assert ("leave", -7) in bot.calls and ("leave", -8) in bot.calls
+    assert [c["id"] for c in p.handle(OWNER, "GET", "/api/summary", None)[1]["channels"]] == [keep.id]
+    # bot qayta admin qilinsa, o'sha yozuv (obuna muddati bilan) qaytadi
+    until = db.get_tenant(gone.id).active_until
+    back, created = db.link_channel(-7, OWNER, title="Qaytgan")
+    assert back.id == gone.id and not created and not back.removed and back.active_until == until

@@ -18,7 +18,7 @@ from .db import DB, Order, Tenant, aware, now
 log = logging.getLogger("smm-agent")
 
 TRIAL_DAYS = 3
-TRIAL = {"code": "trial", "name": "Bepul sinov", "posts_per_day": 4, "replies_per_day": 50}
+TRIAL = {"code": "trial", "name": "Bepul sinov", "posts_per_day": 2, "replies_per_day": 50}
 UNLIMITED = {"code": "owner", "name": "Cheksiz", "posts_per_day": schedule.MAX_SLOTS, "replies_per_day": 1000}
 DAYS_PER_MONTH = 30
 MONTH_OPTIONS = (1, 3, 6)

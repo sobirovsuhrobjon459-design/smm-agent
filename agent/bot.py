@@ -83,6 +83,15 @@ class Bot:
     def _card(self, t: Tenant) -> tuple[str, str]:
         return brandmod.card_title(t.brand, t.channel_title), (f"@{t.channel_username}" if t.channel_username else "")
 
+    def leave(self, chat_id: int | None) -> None:
+        """Bot chatdan chiqadi (kanalni uzishda). Xato bo'lsa ham davom etadi: bot allaqachon chiqarilgan bo'lishi mumkin."""
+        if not chat_id:
+            return
+        try:
+            self.tg.call("leaveChat", chat_id=chat_id)
+        except Exception:
+            log.warning("Bot %s chatidan chiqa olmadi", chat_id, exc_info=True)
+
     def channel_link(self) -> str:
         return f"https://t.me/{self.username}?startchannel&admin=post_messages+edit_messages+delete_messages"
 

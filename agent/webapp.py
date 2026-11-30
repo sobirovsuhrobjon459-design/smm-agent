@@ -222,6 +222,18 @@ class Panel:
                                         "Postlar jadval bo'yicha chiqadi: jadvalni panel → Jadval bo'limida o'zgartirasiz.")
         return {"brand": t.brand, "status": t.status, "until": schedule.fmt_date(t.active_until)}
 
+    def remove_channel(self, t: Tenant, body: dict) -> dict:
+        """Kanalni uzish: postlar va izohlarga javob to'xtaydi, bot kanal va guruhdan chiqadi.
+        Obuna muddati va brend saqlanadi: bot qayta admin qilinsa, kanal shu holatida davom etadi."""
+        if (body or {}).get("confirm") is not True:
+            raise ValueError("Tasdiqlash kerak")
+        self.db.update_tenant(t.id, removed=True)
+        self.bot.leave(t.channel_id)
+        self.bot.leave(t.group_id)
+        self.bot.notify(t.owner_id, f"🔌 «{t.channel_title}» kanali uzildi: postlar va izohlarga javob to'xtadi. "
+                                    "Qayta ulash uchun botni kanalga yana admin qiling: obuna muddati saqlangan.")
+        return {"removed": t.id}
+
     def post_now(self, t: Tenant, body: dict) -> dict:
         kind = (body or {}).get("kind")
         if kind not in schedule.KINDS:
@@ -280,7 +292,7 @@ class Panel:
             return 200, data
         routes = {("POST", "/api/settings"): self.update_settings, ("POST", "/api/brand"): self.save_brand,
                   ("POST", "/api/post"): self.post_now, ("POST", "/api/draft"): self.draft,
-                  ("POST", "/api/order"): self.order}
+                  ("POST", "/api/order"): self.order, ("POST", "/api/channel/remove"): self.remove_channel}
         fn = routes.get((method, path))
         if not fn:
             return 404, {"error": "topilmadi"}

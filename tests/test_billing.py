@@ -51,7 +51,7 @@ def test_trial_plan_and_owner_limits(db):
     t = make_tenant(db, settings={"reply_limit": 500, "schedule": [{"time": f"{h:02d}:00", "kind": "post"}
                                                                    for h in range(8, 14)]})
     cfg = billing.effective(db, t)
-    assert cfg["limits"]["code"] == "trial" and len(cfg["schedule"]) == 4 and cfg["reply_limit"] == 50
+    assert cfg["limits"]["code"] == "trial" and len(cfg["schedule"]) == 2 and cfg["reply_limit"] == 50
     t = db.update_tenant(t.id, plan_code="start", paid_until=dbmod.now() + timedelta(days=30))
     cfg = billing.effective(db, t)
     assert cfg["limits"]["name"] == "Boshlang'ich" and [s["time"] for s in cfg["schedule"]] == ["08:00", "09:00"]
@@ -164,7 +164,7 @@ def test_owner_orders_plan_and_schedule_respects_limit(setup):
     assert panel.handle(OWNER, "POST", "/api/order", {"plan": "standard", "months": 2})[0] == 400
     five = [{"time": f"{h:02d}:00", "kind": "post"} for h in range(8, 13)]
     code, err = panel.handle(OWNER, "POST", "/api/settings", {"schedule": five})
-    assert code == 400 and "4 tagacha" in err["error"]
+    assert code == 400 and "2 tagacha" in err["error"]
 
 
 def test_admin_section(setup):
