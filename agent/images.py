@@ -1,6 +1,6 @@
 """Kontent uchun rasmlar: test kartasi, formula kartasi va funksiya grafigi.
 
-Hammasi 1080×1080 px (Instagram uchun ham mos). Bir nechta tayyor uslub (mavzu) bor, ular
+Hammasi 1080×1920 px (9:16, tik format: Telegram, Stories/Reels). Bir nechta tayyor uslub (mavzu) bor, ular
 CARD_THEME sozlamasi bilan tanlanadi. Formulalar matplotlib mathtext bilan chiziladi, LaTeX shart emas.
 """
 import io
@@ -35,7 +35,8 @@ plt.rcParams.update({
     "mathtext.fallback": "stixsans",  # √, ≤, ∞ kabi belgilar Nunito'da bo'lmasa
 })
 
-W = 1080
+W, H = 1080, 1920  # 9:16
+TOP, BOTTOM = 330, H - 200  # kontent maydoni (sarlavha va pastki yozuv orasida)
 LETTERS = "ABCD"
 REGULAR, SEMI, HEAVY = 400, 600, 800
 
@@ -127,15 +128,15 @@ def _words(text: str) -> list[str]:
 
 
 class _Canvas:
-    """1080×1080 px rasm; koordinatalar pikselda, y pastga qarab o'sadi."""
+    """1080×1920 px (9:16) rasm; koordinatalar pikselda, y pastga qarab o'sadi."""
 
     def __init__(self, t: dict):
         self.t = t
-        self.fig = plt.figure(figsize=(W / 100, W / 100), dpi=100)
+        self.fig = plt.figure(figsize=(W / 100, H / 100), dpi=100)
         self.fig.patch.set_facecolor(t["bg"])
         self.ax = self.fig.add_axes([0, 0, 1, 1])
         self.ax.set_xlim(0, W)
-        self.ax.set_ylim(W, 0)
+        self.ax.set_ylim(H, 0)
         self.ax.axis("off")
         self.renderer = self.fig.canvas.get_renderer()
         self._background()
@@ -147,9 +148,9 @@ class _Canvas:
             g = np.linspace(0, 1, 256)
             k = (g[None, :] + g[:, None]) / 2
             img = a[None, None, :] * (1 - k[..., None]) + b[None, None, :] * k[..., None]
-            self.ax.imshow(img, extent=[0, W, W, 0], zorder=0, interpolation="bicubic")
+            self.ax.imshow(img, extent=[0, W, H, 0], zorder=0, interpolation="bicubic")
             self.ax.set_xlim(0, W)
-            self.ax.set_ylim(W, 0)
+            self.ax.set_ylim(H, 0)
         if t["decor"] == "circle":
             self.ax.add_patch(Circle((W - 60, 40), 230, facecolor=t["decor_color"], edgecolor="none", zorder=0))
         elif t["decor"] == "glow":
@@ -158,7 +159,8 @@ class _Canvas:
                                          edgecolor="none", zorder=0))
         elif t["decor"] == "grid":
             for v in range(0, W + 1, 36):
-                self.ax.plot([v, v], [0, W], color=t["decor_color"], linewidth=1, zorder=0)
+                self.ax.plot([v, v], [0, H], color=t["decor_color"], linewidth=1, zorder=0)
+            for v in range(0, H + 1, 36):
                 self.ax.plot([0, W], [v, v], color=t["decor_color"], linewidth=1, zorder=0)
 
     def size(self, text: str, fontsize: float, weight=REGULAR) -> tuple[float, float]:
@@ -213,17 +215,17 @@ class _Canvas:
     def header(self, brand: str, handle: str, badge: str | None = None):
         t = self.t
         if brand:
-            self.ax.text(80, 92, brand, fontsize=23, color=t["ink"], fontweight=HEAVY, va="center", zorder=3)
+            self.ax.text(80, 150, brand, fontsize=26, color=t["ink"], fontweight=HEAVY, va="center", zorder=3)
         if handle:
-            self.ax.text(W - 80, 92, handle, fontsize=17, color=t["accent"], fontweight=SEMI,
+            self.ax.text(W - 80, 150, handle, fontsize=19, color=t["accent"], fontweight=SEMI,
                          va="center", ha="right", zorder=3)
         if badge:
-            bw, _ = self.size(badge, 15, SEMI)
-            self.box(80, 140, bw + 40, 44, face=t["accent_soft"], edge="none", radius=22, lw=0, shadow=False)
-            self.ax.text(100, 162, badge, fontsize=15, color=t["accent"], fontweight=SEMI, va="center", zorder=3)
+            bw, _ = self.size(badge, 17, SEMI)
+            self.box(80, 204, bw + 48, 52, face=t["accent_soft"], edge="none", radius=26, lw=0, shadow=False)
+            self.ax.text(104, 230, badge, fontsize=17, color=t["accent"], fontweight=SEMI, va="center", zorder=3)
 
     def footer(self, text: str):
-        self.ax.text(W / 2, W - 56, text, fontsize=15, color=self.t["muted"], ha="center", va="center", zorder=3)
+        self.ax.text(W / 2, H - 110, text, fontsize=17, color=self.t["muted"], ha="center", va="center", zorder=3)
 
     def png(self) -> bytes:
         buf = io.BytesIO()
@@ -245,20 +247,20 @@ def quiz_card(question: str, options: list[str], topic: str = "", brand: str = "
         c.header(brand, handle, f"Test · {topic}" if topic else "Test")
         q = safe_text(question)
         opts = [safe_text(o) for o in options]
-        top, bottom, x0, width = 250, W - 110, 80, W - 160
+        top, bottom, x0, width = TOP, BOTTOM, 80, W - 160
 
-        for fs in (36, 33, 30, 28, 26, 24, 22, 20, 18):
+        # Tik formatda joy ko'p: variantlar bitta ustunda pastma-past turadi.
+        for fs in (46, 42, 39, 36, 33, 30, 28, 26, 24, 22, 20, 18):
             q_lines = c.wrap(q, fs, width)
             q_h = c.block_height(q_lines, fs)
             ofs = fs * 0.88
-            half = (width - 24) / 2 - 110
-            grid = not as_list and all(c.size(o, ofs)[0] <= half for o in opts)
-            col_w = (width - 24) / 2 if grid else width
-            o_lines = [c.wrap(o, ofs, col_w - 120) for o in opts]
-            min_h = 84 if as_list else 96
-            o_hs = [max(c.block_height(ls, ofs) + (24 if as_list else 40), min_h) for ls in o_lines]
-            rows = [max(o_hs[0], o_hs[1]), max(o_hs[2], o_hs[3])] if grid else o_hs
-            gap, row_gap = 48, (0 if as_list else 22)
+            grid = False
+            col_w = width
+            o_lines = [c.wrap(o, ofs, col_w - 140) for o in opts]
+            min_h = 110 if as_list else 124
+            o_hs = [max(c.block_height(ls, ofs) + (32 if as_list else 48), min_h) for ls in o_lines]
+            rows = o_hs
+            gap, row_gap = 72, (0 if as_list else 26)
             total = q_h + gap + sum(rows) + row_gap * (len(rows) - 1)
             if top + total <= bottom:
                 break
@@ -281,14 +283,14 @@ def quiz_card(question: str, options: list[str], topic: str = "", brand: str = "
                     c.ax.plot([bx, bx + col_w], [by + bh, by + bh], color=t["border"], linewidth=1.6, zorder=1)
                 c.ax.text(bx + 4, by + bh / 2, LETTERS[i], fontsize=ofs * 0.9, color=t["muted"], fontweight=HEAVY,
                           ha="left", va="center", zorder=3)
-                c.draw_lines(bx + 60, by + (bh - c.block_height(ls, ofs)) / 2, ls, ofs)
+                c.draw_lines(bx + 70, by + (bh - c.block_height(ls, ofs)) / 2, ls, ofs)
             else:
                 c.box(bx, by, col_w, bh)
-                c.ax.add_patch(Circle((bx + 50, by + bh / 2), 24, facecolor=t["accent_soft"], edgecolor="none",
+                c.ax.add_patch(Circle((bx + 60, by + bh / 2), 30, facecolor=t["accent_soft"], edgecolor="none",
                                       zorder=2))
-                c.ax.text(bx + 50, by + bh / 2, LETTERS[i], fontsize=16, color=t["accent"], fontweight=HEAVY,
+                c.ax.text(bx + 60, by + bh / 2, LETTERS[i], fontsize=19, color=t["accent"], fontweight=HEAVY,
                           ha="center", va="center", zorder=3)
-                c.draw_lines(bx + 96, by + (bh - c.block_height(ls, ofs)) / 2, ls, ofs)
+                c.draw_lines(bx + 116, by + (bh - c.block_height(ls, ofs)) / 2, ls, ofs)
 
         c.footer("Javobni pastdagi so'rovnomada belgilang")
         return c.png()
@@ -307,22 +309,22 @@ def formula_card(title: str, lines: list[str], brand: str = "", handle: str = ""
     c = _Canvas(theme(theme_name))
     try:
         c.header(brand, handle, "Formula")
-        x0, width, top, bottom = 80, W - 160, 250, W - 110
+        x0, width, top, bottom = 80, W - 160, TOP, BOTTOM
         t_text = safe_text(title)
         body = [safe_text(ln) for ln in lines]
-        for fs in (36, 33, 30, 27, 24, 21, 18):
+        for fs in (46, 42, 38, 34, 30, 27, 24, 21, 18):
             t_lines = c.wrap(t_text, fs * 0.95, width, HEAVY)
             b_lines = [c.wrap(b, fs, width - 100) for b in body]
             t_h = c.block_height(t_lines, fs * 0.95, HEAVY)
-            b_h = sum(c.block_height(b, fs) for b in b_lines) + 26 * (len(b_lines) - 1)
-            if top + t_h + 40 + b_h + 80 <= bottom:
+            b_h = sum(c.block_height(b, fs) for b in b_lines) + 36 * (len(b_lines) - 1)
+            if top + t_h + 56 + b_h + 120 <= bottom:
                 break
-        top += max(0, (bottom - top - t_h - 40 - b_h - 80) * 0.45)
-        y = c.draw_lines(x0, top, t_lines, fs * 0.95, weight=HEAVY) + 40
-        c.box(x0, y, width, min(b_h + 80, bottom - y))
-        y += 40
+        top += max(0, (bottom - top - t_h - 56 - b_h - 120) * 0.45)
+        y = c.draw_lines(x0, top, t_lines, fs * 0.95, weight=HEAVY) + 56
+        c.box(x0, y, width, min(b_h + 120, bottom - y))
+        y += 60
         for b in b_lines:
-            y = c.draw_lines(W / 2, y, b, fs, ha="center") + 26
+            y = c.draw_lines(W / 2, y, b, fs, ha="center") + 36
         c.footer("Saqlab qo'ying va do'stlaringizga ulashing")
         return c.png()
     except Exception:
@@ -390,10 +392,16 @@ def graph_card(title: str, functions: list[dict], x_min: float = -5, x_max: floa
     c = _Canvas(t)
     try:
         c.header(brand, handle, "Grafik")
-        t_lines = c.wrap(safe_text(title), 28, W - 160, HEAVY)
-        c.draw_lines(80, 225, t_lines[:2], 28, weight=HEAVY)
-        c.box(60, 340, W - 120, W - 340 - 100)
-        ax = c.fig.add_axes([0.12, 0.14, 0.81, 0.52])
+        t_lines = c.wrap(safe_text(title), 34, W - 160, HEAVY)[:2]
+        t_h = c.block_height(t_lines, 34, HEAVY)
+        box_h = 1060  # grafik maydoni deyarli kvadrat bo'lib qoladi
+        top = TOP + max(0, (BOTTOM - TOP - t_h - 48 - box_h) * 0.45)
+        c.draw_lines(80, top, t_lines, 34, weight=HEAVY)
+        box_y = top + t_h + 48
+        c.box(60, box_y, W - 120, box_h)
+        # o'q chegaralari (piksel) -> figura ulushlari; pastda va chapda raqamlar uchun joy
+        l, r, tp, bt = 60 + 70, W - 60 - 40, box_y + 50, box_y + box_h - 70
+        ax = c.fig.add_axes([l / W, 1 - bt / H, (r - l) / W, (bt - tp) / H])
         ax.set_facecolor(t["card"])
         ax.set_zorder(4)
         for i, (fn, y) in enumerate(curves):
@@ -413,8 +421,8 @@ def graph_card(title: str, functions: list[dict], x_min: float = -5, x_max: floa
         for side in ("left", "bottom"):
             ax.spines[side].set_color(t["muted"])
             ax.spines[side].set_linewidth(1.4)
-        ax.tick_params(labelsize=13, colors=t["muted"], length=0, pad=6)
-        leg = ax.legend(fontsize=16, loc="best", frameon=True, framealpha=0.95, facecolor=t["card"],
+        ax.tick_params(labelsize=15, colors=t["muted"], length=0, pad=6)
+        leg = ax.legend(fontsize=18, loc="best", frameon=True, framealpha=0.95, facecolor=t["card"],
                         edgecolor=t["border"])
         for text in leg.get_texts():
             text.set_color(t["ink"])

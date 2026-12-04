@@ -62,7 +62,7 @@ baza (Render Basic yoki Neon) ga o'ting.
 | `agent/db.py` | Baza: mijozlar, postlar, izohlar, xarajat |
 | `agent/brand.py` | Brend anketasi → agent yo'riqnomasi |
 | `agent/writer.py` | Claude bilan matn yozish |
-| `agent/images.py` | Formula, grafik va test rasmlari |
+| `agent/images.py` | Formula, grafik va test rasmlari (1080×1920, 9:16) |
 | `agent/webapp.py`, `agent/static/panel.html` | Mini App paneli |
 | `agent/migrate.py` | Eski bitta kanalli sozlamani birinchi mijozga ko'chirish |
 

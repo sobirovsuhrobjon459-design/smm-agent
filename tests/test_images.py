@@ -57,3 +57,11 @@ def test_every_theme_renders_all_cards(name):
 def test_unknown_theme_falls_back_to_default(monkeypatch):
     monkeypatch.setenv("CARD_THEME", "yoq-bunday")
     assert images.theme() is images.THEMES[images.DEFAULT_THEME]
+
+
+def test_cards_are_vertical_9x16():
+    import struct
+    for png in (images.quiz_card("savol", ["1", "2", "3", "4"]),
+                images.formula_card("F", ["$a+b$"]),
+                images.graph_card("G", [{"expr": "x", "label": "y=x"}])):
+        assert struct.unpack(">II", png[16:24]) == (1080, 1920)
