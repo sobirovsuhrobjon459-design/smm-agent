@@ -55,7 +55,7 @@ class Scheduler:
 
     def _remind(self, t: Tenant, at: datetime) -> None:
         until = t.active_until
-        if not until or t.removed or not t.brand:
+        if not until or t.removed or not t.brand or t.is_owner:
             return
         meta = t.meta or {}
         stamp = until.isoformat()

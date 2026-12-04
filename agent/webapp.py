@@ -69,12 +69,12 @@ class Panel:
             replies, counts = [], {"total": 0, "replied": 0, "silent": 0, "escalated": 0, "error": 0}
             db_error = "Bazaga ulanib bo'lmadi: " + (str(e).splitlines()[0][:150] if str(e) else type(e).__name__)
         # jadval faqat post chiqa oladigan kanalda: anketasiz (setup) yoki muddati tugaganda postlar chiqmaydi
-        on = cfg["auto_posts"] and cfg["schedule"] and t.status in ("trial", "active")
+        on = cfg["auto_posts"] and cfg["schedule"] and t.status in ("trial", "active", "owner")
         posts = self.db.posts(t.id, 30)
         today = local_day()
         return {
             "tenant": {"id": t.id, "title": t.channel_title, "ref": t.channel_ref, "status": t.status,
-                       "until": schedule.fmt_date(t.active_until) if t.active_until else None,
+                       "until": None if t.is_owner else (schedule.fmt_date(t.active_until) if t.active_until else None),
                        "group": bool(t.group_id)},
             "brand": t.brand or {},
             "settings": cfg,
@@ -108,7 +108,8 @@ class Panel:
     def billing_info(self, t: Tenant) -> dict:
         lim = billing.limits(self.db, t)
         return {
-            "plan": lim, "status": t.status, "until": schedule.fmt_date(t.active_until) if t.active_until else None,
+            "plan": lim, "status": t.status, "owner": t.is_owner,
+            "until": None if t.is_owner else (schedule.fmt_date(t.active_until) if t.active_until else None),
             "plans": [_plan_view(p) for p in self.db.plans(only_active=True)],
             "months": list(billing.MONTH_OPTIONS),
             "payme_ready": bool(billing.payme_settings(self.db)["merchant_id"]),
@@ -128,6 +129,8 @@ class Panel:
         body = body or {}
         plan = self.db.plan(str(body.get("plan") or ""))
         months = body.get("months")
+        if t.is_owner:
+            raise ValueError("Bu sizning kanalingiz: obuna kerak emas")
         if not plan or not plan.active:
             raise ValueError("Tarif topilmadi")
         if months not in billing.MONTH_OPTIONS:
@@ -152,13 +155,14 @@ class Panel:
                 "tenants": sum(1 for t in tenants if not t.removed),
                 "paid": sum(1 for t in tenants if t.status == "active" and t.plan_code),
                 "trial": sum(1 for t in tenants if t.status == "trial"),
+                "own": sum(1 for t in tenants if t.status == "owner"),
                 "expired": sum(1 for t in tenants if t.status == "expired"),
                 "revenue_month": self.db.revenue_since(month_start),
                 "cost_month": round(sum(costs.values()), 2),
             },
             "tenants": [{"id": t.id, "title": t.channel_title, "ref": t.channel_ref, "owner": t.owner_name,
                          "owner_id": t.owner_id, "status": t.status, "plan": plans.get(t.plan_code, ""),
-                         "until": schedule.fmt_date(t.active_until) if t.active_until else None,
+                         "until": None if t.is_owner else (schedule.fmt_date(t.active_until) if t.active_until else None),
                          "posts_today": self.db.posts_today(t.id), "cost_month": round(costs.get(t.id, 0.0), 2),
                          # qo'lda berilgan muddat: to'lovsiz paid_until (eski +30/+7 tugmalaridan qolgan)
                          "manual": bool(t.paid_until) and not self.db.has_paid_orders(t.id),
@@ -238,10 +242,14 @@ class Panel:
             raise ValueError("Kamida fan va auditoriyani kiriting")
         first = t.status == "setup"
         t = self.db.save_brand(t.id, data)
-        if first:
+        if first and t.is_owner:
+            self.bot.notify(t.owner_id, "🎉 Tayyor! Bu sizning kanalingiz: obunasiz va muddatsiz ishlaydi. "
+                                        "Postlar jadval bo'yicha chiqadi: jadvalni panel → Jadval bo'limida o'zgartirasiz.")
+        elif first:
             self.bot.notify(t.owner_id, f"🎉 Tayyor! Bepul sinov {schedule.fmt_date(t.active_until)}gacha. "
                                         "Postlar jadval bo'yicha chiqadi: jadvalni panel → Jadval bo'limida o'zgartirasiz.")
-        return {"brand": t.brand, "status": t.status, "until": schedule.fmt_date(t.active_until)}
+        return {"brand": t.brand, "status": t.status,
+                "until": None if t.is_owner else schedule.fmt_date(t.active_until)}
 
     def remove_channel(self, t: Tenant, body: dict) -> dict:
         """Kanalni uzish: postlar va izohlarga javob to'xtaydi, bot kanal va guruhdan chiqadi.
@@ -251,8 +259,9 @@ class Panel:
         self.db.update_tenant(t.id, removed=True)
         self.bot.leave(t.channel_id)
         self.bot.leave(t.group_id)
+        tail = ("brend va jadval saqlangan." if t.is_owner else "obuna muddati saqlangan.")
         self.bot.notify(t.owner_id, f"🔌 «{t.channel_title}» kanali uzildi: postlar va izohlarga javob to'xtadi. "
-                                    "Qayta ulash uchun botni kanalga yana admin qiling: obuna muddati saqlangan.")
+                                    f"Qayta ulash uchun botni kanalga yana admin qiling: {tail}")
         return {"removed": t.id}
 
     def post_now(self, t: Tenant, body: dict) -> dict:

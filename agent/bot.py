@@ -25,7 +25,8 @@ DONE_KEYBOARD = {"inline_keyboard": [[{"text": "✅ Kanalga joylandi", "callback
 POLL_QUESTION = "To'g'ri javobni belgilang 👇"
 TRIAL_DAYS = billing.TRIAL_DAYS
 STATUS_NAMES = {"setup": "⚙️ Sozlanmoqda (brend anketasi to'ldirilmagan)", "trial": "🎁 Bepul sinov",
-                "active": "✅ Faol", "expired": "⛔ Muddati tugagan", "removed": "⛔ Bot kanaldan chiqarilgan"}
+                "active": "✅ Faol", "expired": "⛔ Muddati tugagan", "removed": "⛔ Bot kanaldan chiqarilgan",
+                "owner": "👑 Egasi (obunasiz, muddatsiz)"}
 
 HELP = """<b>Buyruqlar</b>
 
@@ -34,6 +35,7 @@ HELP = """<b>Buyruqlar</b>
 • Qoralamaga <i>reply</i> qilib ko'rsatma yozing ("qisqaroq qil"): qayta yozaman
 • /panel: boshqaruv paneli (jadval, brend, izohlar, statistika)
 • /holat: kanal, izohlar guruhi va obuna holati
+• /kanallar: kanallarim: yangi kanal ulash yoki kanalni uzish
 • /obuna: tariflar va to'lov
 • /reja: 7 kunlik kontent reja
 • /insta [mavzu], /youtube mavzu, /reklama maqsad
@@ -93,6 +95,16 @@ class Bot:
             self.tg.call("leaveChat", chat_id=chat_id)
         except Exception:
             log.warning("Bot %s chatidan chiqa olmadi", chat_id, exc_info=True)
+
+    def disconnect(self, t: Tenant) -> None:
+        """Kanalni uzish: postlar va izohlarga javob to'xtaydi, bot kanal va guruhdan chiqadi.
+        Obuna muddati va brend saqlanadi: bot qayta admin qilinsa, kanal shu holatida davom etadi."""
+        self.db.update_tenant(t.id, removed=True)
+        self.leave(t.channel_id)
+        self.leave(t.group_id)
+        tail = ("Qayta ulash uchun botni kanalga yana admin qiling: brend va jadval saqlangan." if t.is_owner else
+                "Qayta ulash uchun botni kanalga yana admin qiling: obuna muddati saqlangan.")
+        self.notify(t.owner_id, f"🔌 «{t.channel_title}» kanali uzildi: postlar va izohlarga javob to'xtadi. {tail}")
 
     def channel_link(self) -> str:
         return f"https://t.me/{self.username}?startchannel&admin=post_messages+edit_messages+delete_messages"
@@ -321,8 +333,11 @@ class Bot:
                                           chat.get("title") or "", group_id=None)
         linked = info.get("linked_chat_id")
         steps = [f"✅ <b>«{html.escape(t.channel_title)}» kanali ulandi!</b>", ""]
+        if t.is_owner:
+            steps += ["👑 Bu sizning kanalingiz: obunasiz, muddatsiz va cheklovsiz ishlaydi.", ""]
         if not brandmod.is_complete(t.brand):
             steps += ["<b>1. Brend anketasini to'ldiring</b> (2 daqiqa): fan, auditoriya, uslub.",
+                      "To'ldirganingizdan keyin postlar chiqa boshlaydi." if t.is_owner else
                       f"To'ldirganingizdan keyin {TRIAL_DAYS} kunlik bepul sinov boshlanadi.", ""]
         if linked:
             steps += ["<b>2. Izohlarga javob</b>: botni kanalning izohlar guruhiga ham qo'shing (pastdagi tugma)."]
@@ -364,7 +379,9 @@ class Bot:
         chat_id, mid = msg.get("chat", {}).get("id"), msg.get("message_id")
         action = cq.get("data") or ""
         note = None
-        if not t:
+        if action.startswith(("rm:", "rmok:", "rmno")):
+            note = self._remove_button((cq.get("from") or {}).get("id"), action, chat_id, mid)
+        elif not t:
             note = "Avval kanalingizni ulang: /start"
         elif action in ("now", "ok", "q"):
             if not t.is_active():
@@ -412,6 +429,40 @@ class Bot:
                 self._deliver_post(new, t.owner_id, t, DRAFT_KEYBOARD)
                 self._delete_draft(msg, chat_id, mid)
 
+    # --- kanallarim: ulash va uzish ---
+    def send_channels(self, uid: int) -> None:
+        mine = self.db.tenants_by_owner(uid)
+        lines = ["<b>📢 Kanallarim</b>", ""]
+        for t in mine:
+            lines.append(f"• <b>{html.escape(t.channel_title or t.channel_ref)}</b> ({html.escape(t.channel_ref)}): "
+                         f"{STATUS_NAMES.get(t.status, t.status)}")
+        if not mine:
+            lines.append("Hali ulangan kanal yo'q.")
+        lines += ["", "Yangi kanal ulash: pastdagi tugma orqali botni kanalga admin qiling («Post joylash» huquqi bilan)."]
+        rows = [[{"text": f"🔌 Uzish: {_clip(t.channel_title or t.channel_ref, 28)}", "callback_data": f"rm:{t.id}"}]
+                for t in mine]
+        if self.username:
+            rows.append([{"text": "➕ Yangi kanal ulash", "url": self.channel_link()}])
+        self.notify(uid, "\n".join(lines), parse_mode="HTML", reply_markup={"inline_keyboard": rows} if rows else None)
+
+    def _remove_button(self, uid, action: str, chat_id, mid) -> str | None:
+        if action == "rmno":
+            self._mark(chat_id, mid, {"inline_keyboard": [[{"text": "Bekor qilindi", "callback_data": "noop"}]]})
+            return "Bekor qilindi"
+        kind, _, raw = action.partition(":")
+        t = self.db.get_tenant(int(raw)) if raw.isdigit() else None
+        if not t or t.owner_id != uid or t.removed:
+            return "Kanal topilmadi yoki allaqachon uzilgan"
+        if kind == "rm":
+            self.notify(uid, f"«{t.channel_title}» kanali uzilsinmi? Bot kanal va izohlar guruhidan chiqadi, "
+                             "postlar va izohlarga javob to'xtaydi. Brend va jadval saqlanadi.",
+                        reply_markup={"inline_keyboard": [[{"text": "🔌 Ha, uzish", "callback_data": f"rmok:{t.id}"},
+                                                           {"text": "Yo'q", "callback_data": "rmno"}]]})
+            return None
+        self.disconnect(t)
+        self._mark(chat_id, mid, {"inline_keyboard": [[{"text": "🔌 Uzildi", "callback_data": "noop"}]]})
+        return "Kanal uzildi"
+
     # --- shaxsiy xabarlar ---
     def _on_private(self, msg: dict) -> None:
         user = msg.get("from") or {}
@@ -436,6 +487,8 @@ class Bot:
             btn = self.panel_button("💳 Tarifni tanlash", "billing")
             return self.notify(uid, self._plans_text(t), parse_mode="HTML",
                                reply_markup={"inline_keyboard": [[btn]]} if btn else None)
+        if cmd in ("/kanallar", "/kanal"):
+            return self.send_channels(uid)
         if t.status == "setup":
             btn = self.panel_button("📝 Brend anketasi", "brand")
             return self.notify(uid, "Avval brend anketasini to'ldiring: shundan keyin post yozaman.",
@@ -485,7 +538,9 @@ class Bot:
         cfg = billing.effective(self.db, t)
         lines = [f"📢 <b>{html.escape(t.channel_title)}</b> ({html.escape(t.channel_ref)})",
                  f"Holat: {STATUS_NAMES.get(t.status, t.status)}"]
-        if t.active_until:
+        if t.is_owner:
+            lines.append("Muddat: cheksiz")
+        elif t.active_until:
             lines.append(f"Muddat: {schedule.fmt_date(t.active_until)}gacha")
         try:
             me = self.tg.call("getChatMember", chat_id=t.channel_id, user_id=self.tg.call("getMe")["id"])
@@ -500,6 +555,9 @@ class Bot:
         return "\n".join(lines)
 
     def _plans_text(self, t: Tenant) -> str:
+        if t.is_owner:
+            return ("👑 <b>Bu sizning kanalingiz</b>: obuna kerak emas. Post va izohlar cheklovsiz, muddatsiz.\n"
+                    "Kanal ulash yoki uzish: /kanallar")
         lines = ["<b>💳 Tariflar</b> (oyiga)", ""]
         for p in self.db.plans(only_active=True):
             lines.append(f"• <b>{html.escape(p.name)}</b>: {p.price:,} so'm — kuniga {p.posts_per_day} ta post, "
@@ -523,7 +581,8 @@ class Bot:
             for t in self.db.tenants():
                 lines.append(f"#{t.id} {html.escape(t.channel_title)} ({html.escape(t.channel_ref)}) · "
                              f"{STATUS_NAMES.get(t.status, t.status).split(' ', 1)[-1]} · "
-                             f"{schedule.fmt_date(t.active_until)}gacha · ${costs.get(t.id, 0):.2f}")
+                             + ("cheksiz" if t.is_owner else f"{schedule.fmt_date(t.active_until)}gacha")
+                             + f" · ${costs.get(t.id, 0):.2f}")
             lines.append("")
             lines.append(f"Shu oy Claude xarajati: ${sum(costs.values()):.2f}")
             self.tg.send_html(self.admin, "\n".join(lines) if len(lines) > 4 else "Hali mijoz yo'q.")

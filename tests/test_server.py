@@ -93,7 +93,7 @@ def test_scheduler_respects_switch_and_subscription(db):
     s = Scheduler(bot, db, ThreadPoolExecutor(1), clock=lambda: at("09:10"))
     run(s)
     db.merge_json(t.id, "settings", {"auto_posts": True})
-    db.update_tenant(t.id, trial_until=dbmod.now() - timedelta(days=1))
+    db.update_tenant(t.id, trial_until=at("09:10") - timedelta(days=1))  # testdagi soatga nisbatan tugagan
     run(s)
     assert bot.calls == []
 

@@ -30,6 +30,8 @@ _lock = threading.Lock()
 
 def limits(db: DB, t: Tenant) -> dict:
     """Mijozning hozirgi cheklovlari (tarif, sinov yoki cheksiz)."""
+    if t.is_owner:  # platforma egasining o'z kanali
+        return dict(UNLIMITED, name="Egasi · cheksiz")
     if t.status in ("trial", "setup"):  # anketasiz yangi kanal ham sinov limitlarini ko'radi (avval "Cheksiz" chiqardi)
         return dict(TRIAL)
     plan = db.plan(t.plan_code)

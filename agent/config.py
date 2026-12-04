@@ -38,6 +38,14 @@ def admin_id() -> int:
         raise SystemExit("TELEGRAM_ADMIN_ID raqam bo'lishi kerak (o'z ID'ingizni @userinfobot orqali bilib olasiz).")
 
 
+def platform_owner() -> int | None:
+    """Platforma egasining ID'si (xatosiz): uning o'z kanallari obunasiz, muddatsiz va cheklovsiz ishlaydi."""
+    try:
+        return int(_env("TELEGRAM_ADMIN_ID"))
+    except ValueError:
+        return None
+
+
 def model() -> str:
     return _env("CLAUDE_MODEL") or "claude-haiku-5-5"
 

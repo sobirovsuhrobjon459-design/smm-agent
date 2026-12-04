@@ -61,7 +61,14 @@ class Tenant(Base):
         dates = [d for d in (aware(self.trial_until), aware(self.paid_until)) if d]
         return max(dates) if dates else None
 
+    @property
+    def is_owner(self) -> bool:
+        """Platforma egasining o'z kanali: obuna kerak emas."""
+        return self.owner_id == config.platform_owner()
+
     def is_active(self, at: datetime | None = None) -> bool:
+        if self.is_owner:
+            return bool(not self.removed and self.brand)
         until = self.active_until
         return bool(until and until > (at or now()) and not self.removed and self.brand)
 
@@ -71,6 +78,8 @@ class Tenant(Base):
             return "removed"
         if not self.brand:
             return "setup"  # brend anketasi to'ldirilmagan
+        if self.is_owner:
+            return "owner"  # platforma egasining kanali: obunasiz
         if not self.is_active():
             return "expired"
         paid = aware(self.paid_until)
@@ -289,7 +298,7 @@ class DB:
         if not t:
             return None
         fields = {"brand": brand}
-        if t.trial_until is None and t.paid_until is None:
+        if t.trial_until is None and t.paid_until is None and not t.is_owner:
             fields["trial_until"] = now() + timedelta(days=trial_days)
         return self.update_tenant(tenant_id, **fields)
 
