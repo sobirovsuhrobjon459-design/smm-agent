@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import billing, config, db as dbmod, images, migrate, webapp
+from . import bot as botmod
 from .bot import Bot
 from .comments import Commenter
 from .scheduler import Scheduler
@@ -205,6 +206,10 @@ def main() -> None:
     threading.Thread(target=sched.run_forever, name="jadval", daemon=True).start()
     threading.Thread(target=keep_awake, args=(url,), name="uygoq", daemon=True).start()
 
+    try:  # "/" yozilganda chiqadigan buyruqlar menyusi
+        botmod.setup_commands(tg, bot.admin)
+    except Exception:
+        log.exception("Buyruqlar menyusi o'rnatilmadi")
     if url:
         tg.call("setWebhook", url=url + WEBHOOK_PATH, secret_token=secret, allowed_updates=UPDATES,
                 max_connections=40)

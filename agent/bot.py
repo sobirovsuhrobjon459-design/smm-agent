@@ -44,6 +44,32 @@ HELP = """<b>Buyruqlar</b>
 Qoralama tugmalari: ⚡ kanalga joylash · 🔄 boshqa variant · ❌ o'chirish"""
 
 
+# Telegram'da "/" yozilganda chiqadigan buyruqlar ro'yxati (setMyCommands)
+COMMANDS = [
+    ("post", "Post qoralamasi (mavzu yozish mumkin)"),
+    ("test", "Test qoralamasi (mavzu yozish mumkin)"),
+    ("dizayn", "Post rasmlari dizaynini tanlash"),
+    ("kanallar", "Kanallarim: ulash va uzish"),
+    ("panel", "Boshqaruv paneli"),
+    ("holat", "Kanal va obuna holati"),
+    ("obuna", "Tariflar va to'lov"),
+    ("reja", "7 kunlik kontent reja"),
+    ("insta", "Instagram uchun post va rasm"),
+    ("youtube", "YouTube video ssenariysi"),
+    ("reklama", "Reklama matnlari"),
+    ("yordam", "Barcha buyruqlar"),
+]
+ADMIN_COMMANDS = [("mijozlar", "Barcha mijozlar va xarajat"), ("uzaytir", "Obunani uzaytirish: /uzaytir 3 30")]
+
+
+def setup_commands(tg, admin_id: int) -> None:
+    """Buyruqlar menyusi: hamma uchun va platforma egasiga qo'shimcha admin buyruqlari bilan."""
+    def fmt(items):
+        return [{"command": c, "description": d} for c, d in items]
+    tg.call("setMyCommands", commands=fmt(COMMANDS), scope={"type": "all_private_chats"})
+    tg.call("setMyCommands", commands=fmt(COMMANDS + ADMIN_COMMANDS), scope={"type": "chat", "chat_id": admin_id})
+
+
 def _clip(text: str, limit: int) -> str:
     text = " ".join((text or "").split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"

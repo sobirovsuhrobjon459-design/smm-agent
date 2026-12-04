@@ -311,3 +311,16 @@ def test_non_stem_channel_gets_no_math_rules():
     with writer.for_brand(brandmod.text(mat), subject="Matematika", stem=brandmod.is_stem(mat)):
         writer.write_post(client=ai)
     assert "kind=\"graph\"" in ai.systems[0] and "«Matematika» fani bo'yicha" in ai.systems[0]
+
+
+def test_setup_commands_for_everyone_and_admin():
+    from conftest import FakeTG
+    tg = FakeTG()
+    botmod.setup_commands(tg, ADMIN)
+    everyone, admin = tg.sent("setMyCommands")
+    names = [c["command"] for c in everyone["commands"]]
+    assert "dizayn" in names and "kanallar" in names and "mijozlar" not in names
+    assert everyone["scope"] == {"type": "all_private_chats"}
+    assert admin["scope"] == {"type": "chat", "chat_id": ADMIN}
+    assert {"mijozlar", "uzaytir"} <= {c["command"] for c in admin["commands"]}
+    assert all(c["command"].islower() and len(c["description"]) <= 256 for c in admin["commands"])
