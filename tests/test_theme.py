@@ -1,0 +1,51 @@
+"""Rasm dizaynini tanlash: har bir kanal o'z uslubida, botda /dizayn va panelda."""
+from agent import config, images, schedule
+from conftest import OWNER, QUIZ
+from test_bot import press, text_msg
+
+
+def test_theme_list_matches_images():
+    assert list(config.CARD_THEMES) == ["daftar", "oq", "krem", "pastel", "tun"]
+    assert set(config.CARD_THEMES) == set(images.THEMES)
+    for code in config.CARD_THEMES:
+        png = images.preview_png(code)
+        assert png.startswith(b"\x89PNG") and images.preview_png(code) is png  # xotirada saqlanadi
+
+
+def test_settings_accept_only_known_themes():
+    assert schedule.clean({"card_theme": "oq"}) == {"card_theme": "oq"}
+    assert schedule.clean({"card_theme": "qizil"}) == {}
+    assert "card_theme" not in schedule.effective({})
+
+
+def test_default_theme_follows_env(monkeypatch):
+    monkeypatch.delenv("CARD_THEME", raising=False)
+    assert images.default_theme() == "daftar"
+    monkeypatch.setenv("CARD_THEME", "tun")
+    assert images.default_theme() == "tun" and images.theme() is images.THEMES["tun"]
+    assert images.theme("oq") is images.THEMES["oq"]  # kanal tanlovi ustun
+
+
+def test_tenant_theme_is_used_for_cards(world, monkeypatch):
+    used = []
+    real = images.quiz_card
+    monkeypatch.setattr(images, "quiz_card", lambda *a, **k: used.append(k.get("theme_name")) or real(*a, **k))
+    world.ai.verify = [QUIZ["correct"]]
+    world.bot.auto_post(world.t, "test")
+    world.db.merge_json(world.t.id, "settings", {"card_theme": "pastel"})
+    world.bot.auto_post(world.db.get_tenant(world.t.id), "test")
+    assert used == [None, "pastel"]
+
+
+def test_design_command_and_buttons(world):
+    b, tg, db = world.bot, world.tg, world.db
+    b.handle(text_msg("/dizayn"))
+    album, = tg.sent("sendMediaGroup", chat_id=OWNER)
+    assert len(album["media"]) == 5
+    kb = tg.sent("sendMessage", chat_id=OWNER)[-1]["reply_markup"]["inline_keyboard"]
+    assert kb[0][0]["text"].startswith("✅ ")  # standart: daftar
+    b.handle(press(f"th:{world.t.id}:tun"))
+    assert db.get_tenant(world.t.id).settings["card_theme"] == "tun"
+    b.handle(press(f"th:{world.t.id}:oq", uid=999))  # boshqa odam o'zgartira olmaydi
+    b.handle(press(f"th:{world.t.id}:yoq"))
+    assert db.get_tenant(world.t.id).settings["card_theme"] == "tun"

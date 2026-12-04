@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qsl
 
-from . import billing, brand as brandmod, config, schedule
+from . import billing, brand as brandmod, config, images, schedule
 from .db import DB, Order, Plan, Tenant, aware, local_day, now
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -94,6 +94,8 @@ class Panel:
             "group_link": self.bot.group_link() if self.bot.username else "",
             "is_admin": is_admin,
             "billing": self.billing_info(t),
+            "themes": [{"code": c, "name": n} for c, n in config.CARD_THEMES.items()],
+            "default_theme": images.default_theme(),
         }
 
     def _timeline(self, t: Tenant, cfg: dict) -> list[dict]:

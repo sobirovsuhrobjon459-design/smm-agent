@@ -20,7 +20,7 @@ Render server ── rejalashtiruvchi (har daqiqa) ──► kanallarga post / t
 3. Izohlarga javob kerak bo'lsa: kanalga muhokama guruhi ulang va botni o'sha guruhga qo'shing (bot tugma beradi).
 4. Hammasi: postlar jadval bo'yicha chiqadi. Jadval, brend va izohlar jurnali: chatdagi **Panel** tugmasi.
 
-Buyruqlar: matn yozish (shu mavzuda qoralama), `/post`, `/test`, `/reja`, `/holat`, `/kanallar`, `/panel`, `/insta`, `/youtube`, `/reklama`.
+Buyruqlar: matn yozish (shu mavzuda qoralama), `/post`, `/test`, `/reja`, `/holat`, `/kanallar`, `/dizayn`, `/panel`, `/insta`, `/youtube`, `/reklama`.
 
 ## Platforma egasi uchun (`TELEGRAM_ADMIN_ID`)
 | Buyruq | Nima qiladi |

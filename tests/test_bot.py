@@ -88,7 +88,7 @@ def test_auto_quiz_failing_verification_is_replaced_by_post(world):
 def test_formula_image_carries_tenant_brand(world, monkeypatch):
     seen = {}
     monkeypatch.setattr(botmod.images, "formula_card",
-                        lambda title, lines, name, handle: seen.update(name=name, handle=handle) or b"\x89PNG\r\n\x1a\n")
+                        lambda title, lines, name, handle, theme_name=None: seen.update(name=name, handle=handle) or b"\x89PNG\r\n\x1a\n")
     world.ai.image = {**NO_IMAGE, "kind": "formula", "title": "F", "lines": ["$a$"]}
     world.bot.send_draft(world.t)
     assert seen == {"name": "Ali ustoz", "handle": "@kanal"}

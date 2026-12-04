@@ -12,6 +12,9 @@ BRAND_FILE = ROOT / "brand.md"                   # eski bitta kanalli sozlama (m
 HISTORY_FILE = ROOT / "data" / "history.jsonl"   # eski post tarixi (migrate.py ko'chiradi)
 TZ = timezone(timedelta(hours=5))  # Toshkent vaqti (yozgi vaqt yo'q)
 KINDS = ("post", "test")
+# Rasm dizaynlari (images.THEMES bilan bir xil): kod -> nomi
+CARD_THEMES = {"daftar": "Daftar (oq, katakli)", "oq": "Oq (toza, minimal)", "krem": "Krem (iliq)",
+               "pastel": "Pastel (binafsha-shaftoli)", "tun": "Tun (qorong'i)"}
 
 
 def _env(name: str) -> str:

@@ -30,6 +30,8 @@ def clean(changes: dict) -> dict:
             out["reply_limit"] = max(0, min(1000, int(changes["reply_limit"])))
     except (TypeError, ValueError):
         pass
+    if changes.get("card_theme") in config.CARD_THEMES:
+        out["card_theme"] = changes["card_theme"]
     sched = changes.get("schedule")
     if isinstance(sched, list):
         slots = {}

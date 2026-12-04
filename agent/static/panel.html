@@ -132,6 +132,12 @@
   .pill.err { color: var(--danger); } .pill.err i { background: var(--danger); }
   label.f { display: block; font-weight: 700; font-size: 15px; margin: 14px 0 6px; }
   label.f small { display: block; font-weight: 400; color: var(--hint); font-size: 13px; }
+  .themes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .theme { border: 2px solid var(--line); border-radius: 14px; padding: 6px; background: var(--card); cursor: pointer;
+    text-align: left; color: inherit; font: inherit; }
+  .theme.on { border-color: var(--accent); }
+  .theme img { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 9px; background: var(--soft); }
+  .theme span { display: block; font-size: 13px; padding: 6px 2px 2px; font-weight: 600; }
   .plan-card { border: 2px solid var(--line); border-radius: var(--radius); padding: 16px; cursor: pointer; background: var(--card); }
   .plan-card.on { border-color: var(--accent); }
   .plan-card .pn { font-weight: 700; font-size: 17px; }
@@ -576,6 +582,31 @@
 
   var MAX_SLOTS = 8;
 
+  function themePicker() {
+    var list = state.themes || [];
+    if (!list.length) return null;
+    var grid = h("div", { class: "themes" });
+    function draw() {
+      var cur = state.settings.card_theme || state.default_theme;
+      grid.textContent = "";
+      list.forEach(function (th) {
+        var on = th.code === cur;
+        grid.appendChild(h("button", { class: "theme" + (on ? " on" : ""), "aria-pressed": on ? "true" : "false",
+          onclick: function () {
+            if (on) return;
+            api("/api/settings", { card_theme: th.code }).then(function (d) {
+              state.settings = d.settings; haptic("success"); toast("Dizayn: " + th.name + " ✅"); draw();
+            }).catch(function (e) { haptic("error"); toast(e.message); });
+          } },
+          h("img", { src: "/theme/" + th.code + ".png", alt: "", loading: "lazy" }),
+          h("span", null, (on ? "✓ " : "") + th.name)));
+      });
+    }
+    draw();
+    return [h("h2", null, "Rasm dizayni"), grid,
+      h("p", { class: "note" }, "Test, formula va grafik rasmlari shu uslubda chiqadi. Botda ham tanlash mumkin: /dizayn")];
+  }
+
   function viewSettings() {
     var s = state.settings;
     var auto = toggle(s.auto_posts), rep = toggle(s.replies);
@@ -633,6 +664,7 @@
         box,
         h("div", { class: "d", style: "color:var(--hint);font-size:13px" },
           "Toshkent vaqti. Post belgilangan vaqtdan keyin 15 daqiqa ichida chiqadi.")),
+      themePicker(),
       h("h2", null, "Izohlar"),
       h("div", { class: "card" },
         h("div", { class: "set", style: "padding-top:0" }, h("div", null, h("div", { class: "t" }, "Izohlarga javob"),

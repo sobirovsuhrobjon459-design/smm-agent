@@ -14,7 +14,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import billing, config, db as dbmod, migrate, webapp
+from . import billing, config, db as dbmod, images, migrate, webapp
 from .bot import Bot
 from .comments import Commenter
 from .scheduler import Scheduler
@@ -126,6 +126,11 @@ def make_handler(app: App, secret: str, panel=None, token: str = "", payme=None)
                 return self._send(200, (webapp.STATIC / "panel.html").read_bytes(), "text/html; charset=utf-8")
             if path.startswith("/api/"):
                 return self._api("GET", path, None)
+            if path.startswith("/theme/") and path.endswith(".png"):  # dizayn namunasi (ochiq, maxfiy emas)
+                try:
+                    return self._send(200, images.preview_png(path[7:-4]), "image/png")
+                except images.RenderError:
+                    return self._send(404, b"not found")
             self._send(200, b"ok")  # sog'liq tekshiruvi (va serverni uyg'otish)
 
         def do_HEAD(self):

@@ -35,6 +35,7 @@ HELP = """<b>Buyruqlar</b>
 • Qoralamaga <i>reply</i> qilib ko'rsatma yozing ("qisqaroq qil"): qayta yozaman
 • /panel: boshqaruv paneli (jadval, brend, izohlar, statistika)
 • /holat: kanal, izohlar guruhi va obuna holati
+• /dizayn: post rasmlari dizaynini tanlash
 • /kanallar: kanallarim: yangi kanal ulash yoki kanalni uzish
 • /obuna: tariflar va to'lov
 • /reja: 7 kunlik kontent reja
@@ -84,6 +85,12 @@ class Bot:
                               subject=brand.get("subject", ""), stem=brandmod.is_stem(brand)):
             yield
 
+    @staticmethod
+    def _theme(t: Tenant) -> str | None:
+        """Kanal tanlagan rasm dizayni (tanlanmagan bo'lsa None: standart dizayn)."""
+        name = (t.settings or {}).get("card_theme")
+        return name if name in config.CARD_THEMES else None
+
     def _card(self, t: Tenant) -> tuple[str, str]:
         return brandmod.card_title(t.brand, t.channel_title), (f"@{t.channel_username}" if t.channel_username else "")
 
@@ -124,10 +131,12 @@ class Bot:
         name, handle = self._card(t)
         try:
             if spec["kind"] == "formula":
-                return images.formula_card(spec.get("title", ""), spec.get("lines") or [], name, handle)
+                return images.formula_card(spec.get("title", ""), spec.get("lines") or [], name, handle,
+                                           theme_name=self._theme(t))
             if spec["kind"] == "graph":
                 return images.graph_card(spec.get("title", ""), spec.get("functions") or [],
-                                         float(spec.get("x_min", -5)), float(spec.get("x_max", 5)), name, handle)
+                                         float(spec.get("x_min", -5)), float(spec.get("x_max", 5)), name, handle,
+                                         theme_name=self._theme(t))
         except Exception:
             log.exception("Rasm chizilmadi, post rasmsiz yuboriladi")
         return None
@@ -153,7 +162,8 @@ class Bot:
                     type="quiz", correct_option_id=int(quiz["correct"]),
                     explanation=_clip(quiz.get("explanation", ""), 200) or None, is_anonymous=True, reply_markup=keyboard)
         try:
-            png = images.quiz_card(quiz["question"], quiz["options"], quiz_topic, name, handle)
+            png = images.quiz_card(quiz["question"], quiz["options"], quiz_topic, name, handle,
+                                   theme_name=self._theme(t))
         except Exception:
             log.exception("Test rasmi chizilmadi, savol so'rovnoma matniga yoziladi")
             png = None
@@ -379,7 +389,9 @@ class Bot:
         chat_id, mid = msg.get("chat", {}).get("id"), msg.get("message_id")
         action = cq.get("data") or ""
         note = None
-        if action.startswith(("rm:", "rmok:", "rmno")):
+        if action.startswith("th:"):
+            note = self._theme_button((cq.get("from") or {}).get("id"), action, chat_id, mid)
+        elif action.startswith(("rm:", "rmok:", "rmno")):
             note = self._remove_button((cq.get("from") or {}).get("id"), action, chat_id, mid)
         elif not t:
             note = "Avval kanalingizni ulang: /start"
@@ -463,6 +475,37 @@ class Bot:
         self._mark(chat_id, mid, {"inline_keyboard": [[{"text": "🔌 Uzildi", "callback_data": "noop"}]]})
         return "Kanal uzildi"
 
+    # --- rasm dizayni ---
+    def _theme_keyboard(self, t: Tenant) -> dict:
+        cur = self._theme(t) or images.default_theme()
+        return {"inline_keyboard": [[{"text": ("✅ " if code == cur else "") + name, "callback_data": f"th:{t.id}:{code}"}]
+                                    for code, name in config.CARD_THEMES.items()]}
+
+    def send_themes(self, t: Tenant) -> None:
+        """Barcha dizaynlar namunasi (albom) va tanlash tugmalari."""
+        codes = list(config.CARD_THEMES)
+        try:
+            files = {f"t{i}": (f"{c}.png", images.preview_png(c), "image/png") for i, c in enumerate(codes)}
+            media = [{"type": "photo", "media": f"attach://t{i}", "caption": f"{i + 1}. {config.CARD_THEMES[c]}"}
+                     for i, c in enumerate(codes)]
+            self.tg.call_files("sendMediaGroup", files, chat_id=t.owner_id, media=media)
+        except Exception:
+            log.exception("Dizayn namunalari yuborilmadi")
+        self.notify(t.owner_id, f"🎨 <b>«{html.escape(t.channel_title)}» kanali rasmlari uchun dizayn tanlang</b>\n"
+                                "Test, formula va grafik rasmlari shu uslubda chiqadi.", parse_mode="HTML",
+                    reply_markup=self._theme_keyboard(t))
+
+    def _theme_button(self, uid, action: str, chat_id, mid) -> str:
+        _, tid, code = (action.split(":") + ["", ""])[:3]
+        t = self.db.get_tenant(int(tid)) if tid.isdigit() else None
+        if not t or t.owner_id != uid:
+            return "Kanal topilmadi"
+        if code not in config.CARD_THEMES:
+            return "Bunday dizayn yo'q"
+        t = self.db.merge_json(t.id, "settings", {"card_theme": code})
+        self._mark(chat_id, mid, self._theme_keyboard(t))
+        return f"Dizayn: {config.CARD_THEMES[code]} ✅"
+
     # --- shaxsiy xabarlar ---
     def _on_private(self, msg: dict) -> None:
         user = msg.get("from") or {}
@@ -489,6 +532,8 @@ class Bot:
                                reply_markup={"inline_keyboard": [[btn]]} if btn else None)
         if cmd in ("/kanallar", "/kanal"):
             return self.send_channels(uid)
+        if cmd in ("/dizayn", "/design", "/uslub"):
+            return self.send_themes(t)
         if t.status == "setup":
             btn = self.panel_button("📝 Brend anketasi", "brand")
             return self.notify(uid, "Avval brend anketasini to'ldiring: shundan keyin post yozaman.",

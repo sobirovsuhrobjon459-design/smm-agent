@@ -63,9 +63,29 @@ THEMES = {
 DEFAULT_THEME = "daftar"  # oq, katakli daftar ko'rinishi
 
 
+def default_theme() -> str:
+    """Kanal o'z dizaynini tanlamagan bo'lsa: Render'dagi CARD_THEME yoki DEFAULT_THEME."""
+    name = os.environ.get("CARD_THEME", "").strip().lower()
+    return name if name in THEMES else DEFAULT_THEME
+
+
 def theme(name: str | None = None) -> dict:
-    name = (name or os.environ.get("CARD_THEME", "") or DEFAULT_THEME).strip().lower()
-    return THEMES.get(name, THEMES[DEFAULT_THEME])
+    name = (name or "").strip().lower()
+    return THEMES.get(name) or THEMES[default_theme()]
+
+
+_previews: dict[str, bytes] = {}
+
+
+def preview_png(name: str) -> bytes:
+    """Dizayn namunasi (kichik test kartasi): botda va panelda tanlash uchun. Xotirada saqlanadi."""
+    if name not in THEMES:
+        raise RenderError("Bunday dizayn yo'q")
+    if name not in _previews:
+        png = quiz_card(r"$x^{2}-5x+6=0$ tenglama ildizlari yig'indisini toping.", ["$5$", "$6$", "$-5$", "$1$"],
+                        "Namuna", "Sukhrobmath", "@kanal", theme_name=name, dpi=50)
+        _previews[name] = png
+    return _previews[name]
 
 
 _parser = MathTextParser("path")
@@ -228,9 +248,9 @@ class _Canvas:
     def footer(self, text: str):
         self.ax.text(W / 2, H - 60, text, fontsize=17, color=self.t["muted"], ha="center", va="center", zorder=3)
 
-    def png(self) -> bytes:
+    def png(self, dpi: int = 100) -> bytes:
         buf = io.BytesIO()
-        self.fig.savefig(buf, format="png", dpi=100, facecolor=self.t["bg"])
+        self.fig.savefig(buf, format="png", dpi=dpi, facecolor=self.t["bg"])
         plt.close(self.fig)
         return buf.getvalue()
 
@@ -238,7 +258,7 @@ class _Canvas:
 # --- test kartasi ------------------------------------------------------------------------------
 
 def quiz_card(question: str, options: list[str], topic: str = "", brand: str = "", handle: str = "",
-              theme_name: str | None = None) -> bytes:
+              theme_name: str | None = None, dpi: int = 100) -> bytes:
     if len(options) != 4:
         raise RenderError("Testda 4 ta variant bo'lishi kerak")
     t = theme(theme_name)
@@ -286,7 +306,7 @@ def quiz_card(question: str, options: list[str], topic: str = "", brand: str = "
                 c.draw_lines(bx + 116, by + (bh - c.block_height(ls, ofs)) / 2, ls, ofs)
 
         c.footer("Javobni pastdagi so'rovnomada belgilang")
-        return c.png()
+        return c.png(dpi)
     except Exception:
         plt.close(c.fig)
         raise
