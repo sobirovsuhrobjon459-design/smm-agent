@@ -59,9 +59,9 @@ def test_unknown_theme_falls_back_to_default(monkeypatch):
     assert images.theme() is images.THEMES[images.DEFAULT_THEME]
 
 
-def test_cards_are_vertical_9x16():
+def test_cards_are_wide_16x9():
     import struct
     for png in (images.quiz_card("savol", ["1", "2", "3", "4"]),
                 images.formula_card("F", ["$a+b$"]),
                 images.graph_card("G", [{"expr": "x", "label": "y=x"}])):
-        assert struct.unpack(">II", png[16:24]) == (1080, 1920)
+        assert struct.unpack(">II", png[16:24]) == (1920, 1080)

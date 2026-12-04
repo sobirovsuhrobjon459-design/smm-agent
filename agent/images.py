@@ -1,6 +1,6 @@
 """Kontent uchun rasmlar: test kartasi, formula kartasi va funksiya grafigi.
 
-Hammasi 1080×1920 px (9:16, tik format: Telegram, Stories/Reels). Bir nechta tayyor uslub (mavzu) bor, ular
+Hammasi 1920×1080 px (16:9, yotiq format). Bir nechta tayyor uslub (mavzu) bor, ular
 CARD_THEME sozlamasi bilan tanlanadi. Formulalar matplotlib mathtext bilan chiziladi, LaTeX shart emas.
 """
 import io
@@ -35,8 +35,9 @@ plt.rcParams.update({
     "mathtext.fallback": "stixsans",  # √, ≤, ∞ kabi belgilar Nunito'da bo'lmasa
 })
 
-W, H = 1080, 1920  # 9:16
-TOP, BOTTOM = 330, H - 200  # kontent maydoni (sarlavha va pastki yozuv orasida)
+W, H = 1920, 1080  # 16:9
+TOP, BOTTOM = 250, H - 120  # kontent maydoni (sarlavha va pastki yozuv orasida)
+MX = 100  # chap/o'ng chekka
 LETTERS = "ABCD"
 REGULAR, SEMI, HEAVY = 400, 600, 800
 
@@ -128,7 +129,7 @@ def _words(text: str) -> list[str]:
 
 
 class _Canvas:
-    """1080×1920 px (9:16) rasm; koordinatalar pikselda, y pastga qarab o'sadi."""
+    """1920×1080 px (16:9) rasm; koordinatalar pikselda, y pastga qarab o'sadi."""
 
     def __init__(self, t: dict):
         self.t = t
@@ -152,7 +153,7 @@ class _Canvas:
             self.ax.set_xlim(0, W)
             self.ax.set_ylim(H, 0)
         if t["decor"] == "circle":
-            self.ax.add_patch(Circle((W - 60, 40), 230, facecolor=t["decor_color"], edgecolor="none", zorder=0))
+            self.ax.add_patch(Circle((W - 80, 40), 280, facecolor=t["decor_color"], edgecolor="none", zorder=0))
         elif t["decor"] == "glow":
             for r, al in ((420, 0.04), (300, 0.05), (190, 0.06)):
                 self.ax.add_patch(Circle((W - 40, 20), r, facecolor=t["decor_color"], alpha=al,
@@ -215,17 +216,17 @@ class _Canvas:
     def header(self, brand: str, handle: str, badge: str | None = None):
         t = self.t
         if brand:
-            self.ax.text(80, 150, brand, fontsize=26, color=t["ink"], fontweight=HEAVY, va="center", zorder=3)
+            self.ax.text(MX, 96, brand, fontsize=26, color=t["ink"], fontweight=HEAVY, va="center", zorder=3)
         if handle:
-            self.ax.text(W - 80, 150, handle, fontsize=19, color=t["accent"], fontweight=SEMI,
+            self.ax.text(W - MX, 96, handle, fontsize=19, color=t["accent"], fontweight=SEMI,
                          va="center", ha="right", zorder=3)
         if badge:
             bw, _ = self.size(badge, 17, SEMI)
-            self.box(80, 204, bw + 48, 52, face=t["accent_soft"], edge="none", radius=26, lw=0, shadow=False)
-            self.ax.text(104, 230, badge, fontsize=17, color=t["accent"], fontweight=SEMI, va="center", zorder=3)
+            self.box(MX, 140, bw + 48, 52, face=t["accent_soft"], edge="none", radius=26, lw=0, shadow=False)
+            self.ax.text(MX + 24, 166, badge, fontsize=17, color=t["accent"], fontweight=SEMI, va="center", zorder=3)
 
     def footer(self, text: str):
-        self.ax.text(W / 2, H - 110, text, fontsize=17, color=self.t["muted"], ha="center", va="center", zorder=3)
+        self.ax.text(W / 2, H - 60, text, fontsize=17, color=self.t["muted"], ha="center", va="center", zorder=3)
 
     def png(self) -> bytes:
         buf = io.BytesIO()
@@ -247,36 +248,28 @@ def quiz_card(question: str, options: list[str], topic: str = "", brand: str = "
         c.header(brand, handle, f"Test · {topic}" if topic else "Test")
         q = safe_text(question)
         opts = [safe_text(o) for o in options]
-        top, bottom, x0, width = TOP, BOTTOM, 80, W - 160
-
-        # Tik formatda joy ko'p: variantlar bitta ustunda pastma-past turadi.
+        top, bottom = TOP, BOTTOM
+        # Yotiq format: chapda savol, o'ngda variantlar (pastma-past).
+        gutter = 80
+        col_w = (W - 2 * MX - gutter) / 2
+        qx, ox = MX, MX + col_w + gutter
         for fs in (46, 42, 39, 36, 33, 30, 28, 26, 24, 22, 20, 18):
-            q_lines = c.wrap(q, fs, width)
+            q_lines = c.wrap(q, fs, col_w)
             q_h = c.block_height(q_lines, fs)
             ofs = fs * 0.88
-            grid = False
-            col_w = width
             o_lines = [c.wrap(o, ofs, col_w - 140) for o in opts]
-            min_h = 110 if as_list else 124
-            o_hs = [max(c.block_height(ls, ofs) + (32 if as_list else 48), min_h) for ls in o_lines]
-            rows = o_hs
-            gap, row_gap = 72, (0 if as_list else 26)
-            total = q_h + gap + sum(rows) + row_gap * (len(rows) - 1)
-            if top + total <= bottom:
+            min_h = 104 if as_list else 116
+            rows = [max(c.block_height(ls, ofs) + (28 if as_list else 44), min_h) for ls in o_lines]
+            row_gap = 0 if as_list else 24
+            o_h = sum(rows) + row_gap * 3
+            if top + max(q_h, o_h) <= bottom:
                 break
-        top += max(0, (bottom - top - total) * 0.45)  # kontentni vertikal markazga yaqinlashtiramiz
 
-        c.draw_lines(x0, top, q_lines, fs)
+        c.draw_lines(qx, top + max(0, (bottom - top - q_h) * 0.45), q_lines, fs)
 
-        y = top + q_h + gap
+        y = top + max(0, (bottom - top - o_h) * 0.45)
         for i, ls in enumerate(o_lines):
-            if grid:
-                row = i // 2
-                bx = x0 + (i % 2) * (col_w + 24)
-                by = y + sum(rows[:row]) + row_gap * row
-                bh = rows[row]
-            else:
-                bx, by, bh = x0, y + sum(rows[:i]) + row_gap * i, rows[i]
+            bx, by, bh = ox, y + sum(rows[:i]) + row_gap * i, rows[i]
             if as_list:  # ingichka ajratuvchi chiziqlar, harf oddiy qalin yozuvda
                 c.ax.plot([bx, bx + col_w], [by, by], color=t["border"], linewidth=1.6, zorder=1)
                 if i == 3:
@@ -309,10 +302,10 @@ def formula_card(title: str, lines: list[str], brand: str = "", handle: str = ""
     c = _Canvas(theme(theme_name))
     try:
         c.header(brand, handle, "Formula")
-        x0, width, top, bottom = 80, W - 160, TOP, BOTTOM
+        x0, width, top, bottom = MX + 160, W - 2 * MX - 320, TOP, BOTTOM
         t_text = safe_text(title)
         body = [safe_text(ln) for ln in lines]
-        for fs in (46, 42, 38, 34, 30, 27, 24, 21, 18):
+        for fs in (44, 40, 36, 33, 30, 27, 24, 21, 18):
             t_lines = c.wrap(t_text, fs * 0.95, width, HEAVY)
             b_lines = [c.wrap(b, fs, width - 100) for b in body]
             t_h = c.block_height(t_lines, fs * 0.95, HEAVY)
@@ -320,7 +313,7 @@ def formula_card(title: str, lines: list[str], brand: str = "", handle: str = ""
             if top + t_h + 56 + b_h + 120 <= bottom:
                 break
         top += max(0, (bottom - top - t_h - 56 - b_h - 120) * 0.45)
-        y = c.draw_lines(x0, top, t_lines, fs * 0.95, weight=HEAVY) + 56
+        y = c.draw_lines(W / 2, top, t_lines, fs * 0.95, weight=HEAVY, ha="center") + 56
         c.box(x0, y, width, min(b_h + 120, bottom - y))
         y += 60
         for b in b_lines:
@@ -392,15 +385,16 @@ def graph_card(title: str, functions: list[dict], x_min: float = -5, x_max: floa
     c = _Canvas(t)
     try:
         c.header(brand, handle, "Grafik")
-        t_lines = c.wrap(safe_text(title), 34, W - 160, HEAVY)[:2]
+        # Yotiq format: chapda sarlavha, o'ngda katta grafik maydoni.
+        left_w = 520
+        t_lines = c.wrap(safe_text(title), 34, left_w, HEAVY)[:4]
         t_h = c.block_height(t_lines, 34, HEAVY)
-        box_h = 1060  # grafik maydoni deyarli kvadrat bo'lib qoladi
-        top = TOP + max(0, (BOTTOM - TOP - t_h - 48 - box_h) * 0.45)
-        c.draw_lines(80, top, t_lines, 34, weight=HEAVY)
-        box_y = top + t_h + 48
-        c.box(60, box_y, W - 120, box_h)
+        c.draw_lines(MX, TOP + max(0, (BOTTOM - TOP - t_h) * 0.45), t_lines, 34, weight=HEAVY)
+        bx0, by0 = MX + left_w + 60, TOP - 20
+        bw, bh = W - MX - bx0, BOTTOM - by0
+        c.box(bx0, by0, bw, bh)
         # o'q chegaralari (piksel) -> figura ulushlari; pastda va chapda raqamlar uchun joy
-        l, r, tp, bt = 60 + 70, W - 60 - 40, box_y + 50, box_y + box_h - 70
+        l, r, tp, bt = bx0 + 70, bx0 + bw - 40, by0 + 40, by0 + bh - 60
         ax = c.fig.add_axes([l / W, 1 - bt / H, (r - l) / W, (bt - tp) / H])
         ax.set_facecolor(t["card"])
         ax.set_zorder(4)
