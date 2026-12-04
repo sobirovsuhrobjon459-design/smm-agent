@@ -1,6 +1,6 @@
 """Kontent uchun rasmlar: test kartasi, formula kartasi va funksiya grafigi.
 
-Hammasi 1920×1080 px (16:9, yotiq format). Bir nechta tayyor uslub (mavzu) bor, ular
+Hammasi 1920×1080 px (16:9, yotiq format). Standart uslub: "daftar" (oq, katakli). Bir nechta tayyor uslub (mavzu) bor, ular
 CARD_THEME sozlamasi bilan tanlanadi. Formulalar matplotlib mathtext bilan chiziladi, LaTeX shart emas.
 """
 import io
@@ -60,7 +60,7 @@ THEMES = {
                    accent="#2F5BB7", accent_soft="#E6EEFA", decor="grid", decor_color="#E4ECF5",
                    shadow=False, options="card", lines=["#2F5BB7", "#D9534F", "#2E9C6A", "#9B59B6"]),
 }
-DEFAULT_THEME = "tun"
+DEFAULT_THEME = "daftar"  # oq, katakli daftar ko'rinishi
 
 
 def theme(name: str | None = None) -> dict:
