@@ -5,7 +5,8 @@ from test_bot import press, text_msg
 
 
 def test_theme_list_matches_images():
-    assert list(config.CARD_THEMES) == ["daftar", "oq", "krem", "pastel", "tun"]
+    assert list(config.CARD_THEMES)[:5] == ["daftar", "oq", "krem", "pastel", "tun"]
+    assert len(config.CARD_THEMES) == 15
     assert set(config.CARD_THEMES) == set(images.THEMES)
     for code in config.CARD_THEMES:
         png = images.preview_png(code)
@@ -40,10 +41,12 @@ def test_tenant_theme_is_used_for_cards(world, monkeypatch):
 def test_design_command_and_buttons(world):
     b, tg, db = world.bot, world.tg, world.db
     b.handle(text_msg("/dizayn"))
-    album, = tg.sent("sendMediaGroup", chat_id=OWNER)
-    assert len(album["media"]) == 5
+    albums = tg.sent("sendMediaGroup", chat_id=OWNER)  # Telegram albomida ko'pi bilan 10 ta rasm
+    assert [len(a["media"]) for a in albums] == [10, 5]
+    assert albums[1]["media"][0]["caption"].startswith("11. ")
     kb = tg.sent("sendMessage", chat_id=OWNER)[-1]["reply_markup"]["inline_keyboard"]
     assert kb[0][0]["text"].startswith("✅ ")  # standart: daftar
+    assert [len(r) for r in kb] == [2] * 7 + [1]  # ikki ustun
     b.handle(press(f"th:{world.t.id}:tun"))
     assert db.get_tenant(world.t.id).settings["card_theme"] == "tun"
     b.handle(press(f"th:{world.t.id}:oq", uid=999))  # boshqa odam o'zgartira olmaydi

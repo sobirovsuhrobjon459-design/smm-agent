@@ -41,7 +41,7 @@ MX = 100  # chap/o'ng chekka
 LETTERS = "ABCD"
 REGULAR, SEMI, HEAVY = 400, 600, 800
 
-# Uslublar. bg2 bo'lsa fon gradient bo'ladi; decor: "circle" | "glow" | "grid" | "none";
+# Uslublar. bg2 bo'lsa fon gradient bo'ladi; decor: "circle" | "glow" | "grid" | "dots" | "lines" | "stripe" | "none";
 # options: "card" (alohida kartalar) yoki "list" (chiziqlar bilan ajratilgan ro'yxat).
 THEMES = {
     "krem": dict(bg="#F8F5F0", bg2=None, card="#FFFFFF", border="#ECE6DC", ink="#2F3A3D", muted="#A0A7AA",
@@ -59,6 +59,36 @@ THEMES = {
     "daftar": dict(bg="#FCFCFA", bg2=None, card="#FFFFFF", border="#D3DEEB", ink="#1F3B70", muted="#8C9BB3",
                    accent="#2F5BB7", accent_soft="#E6EEFA", decor="grid", decor_color="#E4ECF5",
                    shadow=False, options="card", lines=["#2F5BB7", "#D9534F", "#2E9C6A", "#9B59B6"]),
+    "qogoz": dict(bg="#FFFDF6", bg2=None, card="#FFFFFF", border="#E8E1CC", ink="#2B2B2B", muted="#9A9483",
+                  accent="#C0392B", accent_soft="#F7E3DF", decor="lines", decor_color="#DCE6F2",
+                  shadow=False, options="list", lines=["#2B5BA8", "#C0392B", "#2E8B57", "#8E44AD"]),
+    "doska": dict(bg="#24382F", bg2="#1B2B24", card="#2D463B", border="#3C5A4D", ink="#F1EFE6", muted="#9FB3A9",
+                  accent="#F3D98B", accent_soft="#3F5D4F", decor="none", decor_color=None,
+                  shadow=False, options="card", lines=["#F3D98B", "#FFFFFF", "#F2A0A0", "#9FD3F2"]),
+    "okean": dict(bg="#E3F2FA", bg2="#F6FBFE", card="#FFFFFF", border="#D3E8F3", ink="#12354A", muted="#7F9DB0",
+                  accent="#1B8BC4", accent_soft="#DCEFF9", decor="circle", decor_color="#D2EAF6",
+                  shadow=True, options="card", lines=["#1B8BC4", "#F07A5A", "#2BAE8E", "#7A6FD6"]),
+    "yalpiz": dict(bg="#EFFAF5", bg2=None, card="#FFFFFF", border="#D5EFE3", ink="#173B30", muted="#84A699",
+                   accent="#1F9D74", accent_soft="#DDF3EA", decor="dots", decor_color="#C8E6D8",
+                   shadow=False, options="card", lines=["#1F9D74", "#E0754F", "#3C7DD9", "#B7791F"]),
+    "quyosh": dict(bg="#FFF8E7", bg2="#FFE9D2", card="#FFFFFF", border="#FBE3C2", ink="#3B2A12", muted="#B19A7A",
+                   accent="#E07B16", accent_soft="#FFE9CC", decor="circle", decor_color="#FDE3BC",
+                   shadow=True, options="card", lines=["#E07B16", "#C2410C", "#2F80ED", "#16A34A"]),
+    "atirgul": dict(bg="#FFF1F3", bg2=None, card="#FFFFFF", border="#F8D9DF", ink="#3D1F27", muted="#B0909A",
+                    accent="#D9466F", accent_soft="#FCE1E8", decor="dots", decor_color="#F4CED8",
+                    shadow=False, options="card", lines=["#D9466F", "#6C5CE7", "#14A38B", "#E09F3E"]),
+    "limon": dict(bg="#FAFDEB", bg2=None, card="#FFFFFF", border="#E7F0C3", ink="#2A3312", muted="#9AA37A",
+                  accent="#5F8C0A", accent_soft="#EEF6D2", decor="stripe", decor_color="#8DC21F",
+                  shadow=False, options="list", lines=["#5F8C0A", "#E4572E", "#2D7DD2", "#9B59B6"]),
+    "kosmos": dict(bg="#1A1530", bg2="#2A1F4A", card="#2A2347", border="#3A3160", ink="#EEEAFB", muted="#8E86AE",
+                   accent="#B79CFF", accent_soft="#3A2F66", decor="glow", decor_color="#B79CFF",
+                   shadow=False, options="card", lines=["#B79CFF", "#FF9FC2", "#7FE0D0", "#FFD37A"]),
+    "dengiz": dict(bg="#0E2A47", bg2="#133B63", card="#16395E", border="#22496F", ink="#EAF2FB", muted="#8FA8C2",
+                   accent="#5CC8FF", accent_soft="#1C4A73", decor="dots", decor_color="#1F4A74",
+                   shadow=False, options="card", lines=["#5CC8FF", "#FFB86B", "#7EE2A8", "#FF8FA3"]),
+    "grafit": dict(bg="#1E1F22", bg2=None, card="#2A2B2F", border="#3A3B40", ink="#F2F2F2", muted="#8D8F96",
+                   accent="#FF8A3D", accent_soft="#43342A", decor="stripe", decor_color="#FF8A3D",
+                   shadow=False, options="list", lines=["#FF8A3D", "#5CC8FF", "#7EE2A8", "#E5E5E5"]),
 }
 DEFAULT_THEME = "daftar"  # oq, katakli daftar ko'rinishi
 
@@ -183,6 +213,16 @@ class _Canvas:
                 self.ax.plot([v, v], [0, H], color=t["decor_color"], linewidth=1, zorder=0)
             for v in range(0, H + 1, 36):
                 self.ax.plot([0, W], [v, v], color=t["decor_color"], linewidth=1, zorder=0)
+        elif t["decor"] == "dots":  # nuqtali daftar
+            xs, ys = np.meshgrid(np.arange(24, W, 48), np.arange(24, H, 48))
+            self.ax.scatter(xs.ravel(), ys.ravel(), s=9, color=t["decor_color"], linewidths=0, zorder=0)
+        elif t["decor"] == "lines":  # chiziqli daftar: ko'k qatorlar va qizil hoshiya
+            for v in range(54, H + 1, 54):
+                self.ax.plot([0, W], [v, v], color=t["decor_color"], linewidth=1.2, zorder=0)
+            self.ax.plot([MX - 36, MX - 36], [0, H], color=t["accent"], alpha=0.45, linewidth=2, zorder=0)
+        elif t["decor"] == "stripe":  # chap chetda rangli tasma
+            self.ax.add_patch(FancyBboxPatch((0, 0), 18, H, boxstyle="square,pad=0", facecolor=t["decor_color"],
+                                             edgecolor="none", zorder=0))
 
     def size(self, text: str, fontsize: float, weight=REGULAR) -> tuple[float, float]:
         tx = self.ax.text(0, 0, text, fontsize=fontsize, fontweight=weight)

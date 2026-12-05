@@ -504,17 +504,20 @@ class Bot:
     # --- rasm dizayni ---
     def _theme_keyboard(self, t: Tenant) -> dict:
         cur = self._theme(t) or images.default_theme()
-        return {"inline_keyboard": [[{"text": ("✅ " if code == cur else "") + name, "callback_data": f"th:{t.id}:{code}"}]
-                                    for code, name in config.CARD_THEMES.items()]}
+        btns = [{"text": ("✅ " if code == cur else "") + f"{i + 1}. {name.split(' (')[0]}",
+                 "callback_data": f"th:{t.id}:{code}"} for i, (code, name) in enumerate(config.CARD_THEMES.items())]
+        return {"inline_keyboard": [btns[i:i + 2] for i in range(0, len(btns), 2)]}  # ikki ustun
 
     def send_themes(self, t: Tenant) -> None:
         """Barcha dizaynlar namunasi (albom) va tanlash tugmalari."""
         codes = list(config.CARD_THEMES)
         try:
-            files = {f"t{i}": (f"{c}.png", images.preview_png(c), "image/png") for i, c in enumerate(codes)}
-            media = [{"type": "photo", "media": f"attach://t{i}", "caption": f"{i + 1}. {config.CARD_THEMES[c]}"}
-                     for i, c in enumerate(codes)]
-            self.tg.call_files("sendMediaGroup", files, chat_id=t.owner_id, media=media)
+            for s in range(0, len(codes), 10):  # Telegram albomida ko'pi bilan 10 ta rasm
+                part = list(enumerate(codes))[s:s + 10]
+                files = {f"t{i}": (f"{c}.png", images.preview_png(c), "image/png") for i, c in part}
+                media = [{"type": "photo", "media": f"attach://t{i}", "caption": f"{i + 1}. {config.CARD_THEMES[c]}"}
+                         for i, c in part]
+                self.tg.call_files("sendMediaGroup", files, chat_id=t.owner_id, media=media)
         except Exception:
             log.exception("Dizayn namunalari yuborilmadi")
         self.notify(t.owner_id, f"🎨 <b>«{html.escape(t.channel_title)}» kanali rasmlari uchun dizayn tanlang</b>\n"

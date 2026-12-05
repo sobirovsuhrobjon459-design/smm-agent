@@ -14,7 +14,10 @@ TZ = timezone(timedelta(hours=5))  # Toshkent vaqti (yozgi vaqt yo'q)
 KINDS = ("post", "test")
 # Rasm dizaynlari (images.THEMES bilan bir xil): kod -> nomi
 CARD_THEMES = {"daftar": "Daftar (oq, katakli)", "oq": "Oq (toza, minimal)", "krem": "Krem (iliq)",
-               "pastel": "Pastel (binafsha-shaftoli)", "tun": "Tun (qorong'i)"}
+               "pastel": "Pastel (binafsha-shaftoli)", "tun": "Tun (qorong'i)", "qogoz": "Qog'oz (chiziqli)",
+               "doska": "Doska (yashil)", "okean": "Okean (havorang)", "yalpiz": "Yalpiz (nuqtali)",
+               "quyosh": "Quyosh (sariq-to'q sariq)", "atirgul": "Atirgul (pushti)", "limon": "Limon (yashil tasma)",
+               "kosmos": "Kosmos (qorong'i binafsha)", "dengiz": "Dengiz (to'q ko'k)", "grafit": "Grafit (qora-to'q sariq)"}
 
 
 def _env(name: str) -> str:
