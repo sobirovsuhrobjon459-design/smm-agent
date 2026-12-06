@@ -190,7 +190,7 @@ class Commenter:
                 self.bot.notify(t.owner_id, f"❓ Izohga sizning javobingiz kerak ({author or 'o‘quvchi'}):\n\n"
                                             f"«{text[:500] or '(rasm)'}»\n\n{link}")
             if answer.get("reply") and reply_text:
-                self.tg.send_html(chat["id"], reply_text, reply_to=msg["message_id"])
+                self.bot.send_rich(t, chat["id"], reply_text, reply_to=msg["message_id"])
                 if not answer.get("escalate"):
                     entry["status"] = "replied"
                 return "replied"

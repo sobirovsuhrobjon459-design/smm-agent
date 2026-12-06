@@ -9,7 +9,7 @@ import logging
 import re
 import threading
 
-from . import billing, brand as brandmod, config, images, schedule, writer
+from . import billing, brand as brandmod, config, emoji as emojimod, images, schedule, writer
 from .db import DB, Tenant, aware, local_day, now
 from .telegram_api import CAPTION_LIMIT, TelegramError, strip_html, visible_len
 
@@ -36,6 +36,7 @@ HELP = """<b>Buyruqlar</b>
 • /panel: boshqaruv paneli (jadval, brend, izohlar, statistika)
 • /holat: kanal, izohlar guruhi va obuna holati
 • /dizayn: post rasmlari dizaynini tanlash
+• /emoji: premium emojilaringizni postlarga qo'shish
 • /kanallar: kanallarim: yangi kanal ulash yoki kanalni uzish
 • /obuna: tariflar va to'lov
 • /reja: 7 kunlik kontent reja
@@ -49,6 +50,7 @@ COMMANDS = [
     ("post", "Post qoralamasi (mavzu yozish mumkin)"),
     ("test", "Test qoralamasi (mavzu yozish mumkin)"),
     ("dizayn", "Post rasmlari dizaynini tanlash"),
+    ("emoji", "Premium emojilarni postlarga qo'shish"),
     ("kanallar", "Kanallarim: ulash va uzish"),
     ("panel", "Boshqaruv paneli"),
     ("holat", "Kanal va obuna holati"),
@@ -106,6 +108,10 @@ class Bot:
     def using(self, t: Tenant):
         """Shu mijozning brendi bilan yozish va Claude xarajatini unga yozish."""
         text = brandmod.text(t.brand, t.channel_title, t.channel_username)
+        favs = self._emoji(t)
+        if favs:
+            text += ("\n- Sevimli emojilar (o'rinli joyda faqat shulardan foydalan, boshqa emoji qo'shma): "
+                     + " ".join(favs))
         brand = t.brand or {}
         with writer.for_brand(text, on_usage=lambda m, i, o: self.db.add_usage(t.id, m, i, o),
                               subject=brand.get("subject", ""), stem=brandmod.is_stem(brand)):
@@ -116,6 +122,39 @@ class Bot:
         """Kanal tanlagan rasm dizayni (tanlanmagan bo'lsa None: standart dizayn)."""
         name = (t.settings or {}).get("card_theme")
         return name if name in config.CARD_THEMES else None
+
+    @staticmethod
+    def _emoji(t: Tenant) -> dict[str, str]:
+        """Egasining premium emoji to'plami: {oddiy emoji: custom_emoji_id}."""
+        return emojimod.clean((t.settings or {}).get("emoji"))
+
+    # Premium emoji bilan yuborish: Telegram rad etsa (masalan, kanalda), oddiy emoji bilan qayta yuboriladi.
+    def send_rich(self, t: Tenant, chat_id, text: str, **kw):
+        rich = emojimod.apply(text, self._emoji(t))
+        if rich != text:
+            try:
+                return self.tg.send_html(chat_id, rich, **kw)
+            except TelegramError as e:
+                log.info("Premium emoji qabul qilinmadi (%s), oddiy emoji bilan yuboriladi", e)
+        return self.tg.send_html(chat_id, text, **kw)
+
+    def _photo_rich(self, t: Tenant, chat_id, png: bytes, caption: str | None = None, **kw):
+        rich = emojimod.apply(caption, self._emoji(t)) if caption else caption
+        if rich != caption:
+            try:
+                return self.tg.send_photo(chat_id, png, caption=rich, **kw)
+            except TelegramError as e:
+                log.info("Premium emoji qabul qilinmadi (%s), oddiy emoji bilan yuboriladi", e)
+        return self.tg.send_photo(chat_id, png, caption=caption, **kw)
+
+    def _edit_rich(self, t: Tenant, chat_id, mid, text: str, **kw):
+        rich = emojimod.apply(text, self._emoji(t))
+        if rich != text:
+            try:
+                return self.tg.edit_html(chat_id, mid, rich, **kw)
+            except TelegramError as e:
+                log.info("Premium emoji qabul qilinmadi (%s)", e)
+        return self.tg.edit_html(chat_id, mid, text, **kw)
 
     def _card(self, t: Tenant) -> tuple[str, str]:
         return brandmod.card_title(t.brand, t.channel_title), (f"@{t.channel_username}" if t.channel_username else "")
@@ -172,11 +211,11 @@ class Bot:
         text = post.get("text", "").strip()
         png = self._render(post.get("image"), t)
         if png is None:
-            return [self.tg.send_html(chat_id, text, reply_markup=keyboard)]
+            return [self.send_rich(t, chat_id, text, reply_markup=keyboard)]
         if visible_len(text) <= CAPTION_LIMIT:
-            return [self.tg.send_photo(chat_id, png, caption=text, reply_markup=keyboard)]
+            return [self._photo_rich(t, chat_id, png, caption=text, reply_markup=keyboard)]
         photo = self.tg.send_photo(chat_id, png)
-        return [photo, self.tg.send_html(chat_id, text, reply_markup=keyboard, reply_to=photo["message_id"])]
+        return [photo, self.send_rich(t, chat_id, text, reply_markup=keyboard, reply_to=photo["message_id"])]
 
     def _deliver_quiz(self, quiz: dict, chat_id, t: Tenant, keyboard=None) -> list[dict]:
         """Test bitta xabar: rasm (savol va variantlar) so'rovnomaning o'zida (Bot API 10.0, sendPoll media).
@@ -292,15 +331,25 @@ class Bot:
             parts.append({"type": "text", "text": msg["text"], "entities": msg.get("entities")})
         return parts
 
+    def _send_entities(self, method: str, field: str, **params):
+        """Qoralamadagi premium emojilar bilan kanalga yuboradi; rad etilsa, ularsiz qayta urinadi."""
+        try:
+            return self.tg.call(method, **params)
+        except TelegramError as e:
+            if not emojimod.has_custom(params.get(field)):
+                raise
+            log.info("Kanal premium emojini qabul qilmadi (%s), oddiy emoji bilan chiqadi", e)
+            return self.tg.call(method, **{**params, field: emojimod.strip_entities(params.get(field))})
+
     def publish(self, t: Tenant, parts: list[dict], key: str | None = None) -> None:
         mids, photo_mid = [], None
         for part in parts:
             if part["type"] == "text":
-                m = self.tg.call("sendMessage", chat_id=t.channel_id, text=part["text"], entities=part.get("entities"),
-                                 link_preview_options={"is_disabled": True})
+                m = self._send_entities("sendMessage", "entities", chat_id=t.channel_id, text=part["text"],
+                                        entities=part.get("entities"), link_preview_options={"is_disabled": True})
             elif part["type"] == "photo":
-                m = self.tg.call("sendPhoto", chat_id=t.channel_id, photo=part["file_id"],
-                                 caption=part.get("caption"), caption_entities=part.get("caption_entities"))
+                m = self._send_entities("sendPhoto", "caption_entities", chat_id=t.channel_id, photo=part["file_id"],
+                                        caption=part.get("caption"), caption_entities=part.get("caption_entities"))
                 photo_mid = m.get("message_id")
             else:
                 quiz = part.get("quiz") and part.get("correct") is not None
@@ -462,7 +511,7 @@ class Bot:
             new = writer.rewrite(msg.get("text") or msg.get("caption") or "", client=self.ai)
             has_photo = bool(msg.get("photo") or rep.get("photo"))
             if not has_photo and (new.get("image") or {}).get("kind", "none") == "none":
-                self.tg.edit_html(chat_id, mid, new["text"], reply_markup=DRAFT_KEYBOARD)
+                self._edit_rich(t, chat_id, mid, new["text"], reply_markup=DRAFT_KEYBOARD)
             else:
                 self._deliver_post(new, t.owner_id, t, DRAFT_KEYBOARD)
                 self._delete_draft(msg, chat_id, mid)
@@ -535,6 +584,38 @@ class Bot:
         self._mark(chat_id, mid, self._theme_keyboard(t))
         return f"Dizayn: {config.CARD_THEMES[code]} ✅"
 
+    # --- premium emoji ---
+    def emoji_command(self, uid: int, text: str, entities: list[dict] | None, arg: str) -> None:
+        """/emoji: premium emojilarni saqlash. Xabarda premium emoji bo'lsa qo'shiladi; "tozalash" hammasini o'chiradi.
+        To'plam egasining barcha kanallariga yoziladi."""
+        mine = self.db.tenants_by_owner(uid)
+        if not mine:
+            return
+        current = self._emoji(mine[-1])
+        found = emojimod.from_message(text, entities)
+        if arg.lower() in ("tozalash", "o'chirish", "ochirish", "clear"):
+            for t in mine:
+                self.db.merge_json(t.id, "settings", {"emoji": {}})
+            return self.notify(uid, "🧹 Premium emojilar o'chirildi: postlarda oddiy emojilar ishlatiladi.")
+        if found:
+            merged = {k: v for k, v in current.items() if k not in found}
+            merged.update(found)
+            merged = dict(list(merged.items())[-emojimod.MAX:])  # eng yangilari qoladi
+            for t in mine:
+                self.db.merge_json(t.id, "settings", {"emoji": merged})
+            head = f"✅ {len(found)} ta premium emoji saqlandi. Postlarda shu emojilar ishlatiladi.\n\n"
+            current = merged
+        else:
+            head = ("✨ <b>Premium emojilar</b>\n\nPremium emojilaringizni menga yuboring: shunchaki emoji paketidan "
+                    "tanlab, xabar qilib jo'nating (yoki <code>/emoji</code> dan keyin yozing). Post yozganda ✅, 📌, 🔥 "
+                    "kabi oddiy emojilar sizning premium variantingizga almashadi.\n\n")
+        lines = [head + (f"<b>To'plam ({len(current)}/{emojimod.MAX}):</b> " + " ".join(current) if current
+                         else "To'plam hozircha bo'sh.")]
+        lines.append("\nℹ️ Qoralamalar va izohlarga javoblarda premium ko'rinadi. Kanal postlarida Telegram hozircha "
+                     "botlarga premium emojini ruxsat bermaydi: u yerda oddiy emoji chiqadi, ruxsat berilsa o'zi "
+                     "premium bo'ladi.\nO'chirish: <code>/emoji tozalash</code>")
+        self.send_rich(self.db.get_tenant(mine[-1].id), uid, "\n".join(lines))
+
     # --- shaxsiy xabarlar ---
     def _on_private(self, msg: dict) -> None:
         user = msg.get("from") or {}
@@ -563,6 +644,9 @@ class Bot:
             return self.send_channels(uid)
         if cmd in ("/dizayn", "/design", "/uslub"):
             return self.send_themes(t)
+        entities = msg.get("entities")
+        if cmd in ("/emoji", "/emojilar") or (not cmd.startswith("/") and emojimod.only_custom(text, entities)):
+            return self.emoji_command(uid, text, entities, arg)
         if t.status == "setup":
             btn = self.panel_button("📝 Brend anketasi", "brand")
             return self.notify(uid, "Avval brend anketasini to'ldiring: shundan keyin post yozaman.",

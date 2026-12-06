@@ -20,13 +20,18 @@ Render server ── rejalashtiruvchi (har daqiqa) ──► kanallarga post / t
 3. Izohlarga javob kerak bo'lsa: kanalga muhokama guruhi ulang va botni o'sha guruhga qo'shing (bot tugma beradi).
 4. Hammasi: postlar jadval bo'yicha chiqadi. Jadval, brend va izohlar jurnali: chatdagi **Panel** tugmasi.
 
-Buyruqlar: matn yozish (shu mavzuda qoralama), `/post`, `/test`, `/reja`, `/holat`, `/kanallar`, `/dizayn`, `/panel`, `/insta`, `/youtube`, `/reklama`.
+Buyruqlar: matn yozish (shu mavzuda qoralama), `/post`, `/test`, `/reja`, `/holat`, `/kanallar`, `/dizayn`, `/emoji`, `/panel`, `/insta`, `/youtube`, `/reklama`.
 
 ## Platforma egasi uchun (`TELEGRAM_ADMIN_ID`)
 | Buyruq | Nima qiladi |
 |---|---|
 | `/mijozlar` | Barcha kanallar: holati, muddati, shu oydagi Claude xarajati |
 | `/uzaytir 3 30` | 3-mijoz obunasini 30 kunga uzaytiradi (to'lov qabul qilingach) va unga xabar yuboradi |
+
+**Premium emoji:** botga premium emojilaringizni yuboring (yoki `/emoji` dan keyin yozing): ular egasining
+barcha kanallari uchun saqlanadi va postlardagi oddiy emoji (✅, 📌…) premium variantiga almashadi. Telegram buni
+bot egasida Premium bo'lsa shaxsiy chat va guruhlarda ruxsat beradi (Bot API 9.4); kanal rad etsa, post oddiy emoji
+bilan chiqadi. O'chirish: `/emoji tozalash`.
 
 **O'z kanallaringiz:** `TELEGRAM_ADMIN_ID` egasi ulagan kanallar obunasiz, muddatsiz va cheklovsiz ishlaydi
 (holati «Egasi»). Ulash: botni kanalga admin qiling. Ro'yxat va uzish: `/kanallar` (uzishdan oldin tasdiqlash so'raladi)
