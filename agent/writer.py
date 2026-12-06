@@ -4,6 +4,7 @@ import contextlib
 import contextvars
 import json
 import os
+from pathlib import Path
 
 import anthropic
 
@@ -12,7 +13,8 @@ from . import config
 FORMAT_RULES = """\
 Javob formati:
 - Faqat tayyor post matnini qaytaring: kirish so'zlari, izoh va "Mana post:" kabi gaplar yozmang.
-- Telegram HTML formatidan foydalaning, faqat shu teglar mumkin: <b>, <i>, <u>, <s>, <a href="...">, <code>, <blockquote>, <tg-spoiler>.
+- Telegram HTML formatidan foydalaning, faqat shu teglar mumkin: <b>, <i>, <u>, <s>, <a href="...">, <code>, <blockquote>,
+  <blockquote expandable>, <tg-spoiler>.
 - Markdown (**qalin**, # sarlavha) ishlatmang.
 - Matnda <, > yoki & belgisi kerak bo'lsa, &lt; &gt; &amp; deb yozing.
 - Post 1500 belgidan oshmasin."""
@@ -180,10 +182,20 @@ Rasm (image maydoni): bu kanal uchun formula va grafik rasmlari ishlatilmaydi. H
 title="", lines=[], functions=[], x_min=-5, x_max=5."""
 
 
+# Post yozish ko'nikmasi: katta kanallar postlaridan olingan tuzilish, emoji va formatlash qoidalari.
+POST_SKILL = (Path(__file__).parent / "skills" / "telegram_post.md").read_text(encoding="utf-8")
+
+
+def _skill_block() -> str:
+    note = "" if _stem() else ("\nNamuna matematika bo'yicha: tuzilishini oling, mazmunni kanal faniga moslang.")
+    return ("Quyidagi post yozish ko'nikmasiga qat'iy amal qiling (tuzilish, emoji, formatlash, uzunlik):\n"
+            "<post_yozish_konikmasi>\n" + POST_SKILL + "\n</post_yozish_konikmasi>" + note)
+
+
 def _post_system() -> str:
     if not _stem():
-        return _brand_system(FORMAT_RULES + "\n\n" + NO_IMAGE_RULES)
-    return _brand_system(FORMAT_RULES + "\n\n" + IMAGE_RULES + "\n\n" + MATH_RULES)
+        return _brand_system(_skill_block() + "\n\n" + FORMAT_RULES + "\n\n" + NO_IMAGE_RULES)
+    return _brand_system(_skill_block() + "\n\n" + FORMAT_RULES + "\n\n" + IMAGE_RULES + "\n\n" + MATH_RULES)
 
 
 # --- Telegram postlari -------------------------------------------------------------------------
@@ -193,7 +205,7 @@ def write_post(topic: str | None = None, recent: list[str] | None = None, client
     if topic:
         prompt = f"Shu mavzuda bitta Telegram post yozing: {topic}"
     else:
-        prompt = ("Brend faylidagi mavzulardan birini tanlab, bitta Telegram post yozing. "
+        prompt = ("Brend faylidagi mavzulardan birini tanlab, post turlaridan birida bitta Telegram post yozing. "
                   "Foydali, o'qishli va oxirida auditoriyani faollikka (izoh, fikr, ulashish) undaydigan bo'lsin.")
     return _call(prompt + _recent_block(recent or []), _post_system(), POST_SCHEMA, client)
 

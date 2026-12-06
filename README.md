@@ -28,6 +28,11 @@ Buyruqlar: matn yozish (shu mavzuda qoralama), `/post`, `/test`, `/reja`, `/hola
 | `/mijozlar` | Barcha kanallar: holati, muddati, shu oydagi Claude xarajati |
 | `/uzaytir 3 30` | 3-mijoz obunasini 30 kunga uzaytiradi (to'lov qabul qilingach) va unga xabar yuboradi |
 
+**Post yozish ko'nikmasi:** `agent/skills/telegram_post.md` — katta kanallar postlaridan olingan tuzilish
+(heshteg → qalin sarlavha → kursiv kirish → bir xil markerli ro'yxat → blockquote xulosa → savol → imzo), emoji va
+formatlash qoidalari. Claude har bir post va qayta yozishda shunga amal qiladi; uslubni o'zgartirish uchun shu
+faylni tahrirlang.
+
 **Premium emoji:** botga premium emojilaringizni yuboring (yoki `/emoji` dan keyin yozing): ular egasining
 barcha kanallari uchun saqlanadi va postlardagi oddiy emoji (✅, 📌…) premium variantiga almashadi. Telegram buni
 bot egasida Premium bo'lsa shaxsiy chat va guruhlarda ruxsat beradi (Bot API 9.4); kanal rad etsa, post oddiy emoji
