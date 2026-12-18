@@ -249,6 +249,19 @@
     transition: .25s; pointer-events: none; max-width: calc(100% - 32px); text-align: center; }
   #toast.on { opacity: 1; transform: translate(-50%, 0); }
   .loading { text-align: center; color: var(--hint); padding: 72px 16px; }
+  .steps { margin: 10px 0 0; padding-left: 20px; } .steps li + li { margin-top: 8px; }
+  .perm { display: block; margin-top: 6px; font-size: 12.5px; word-break: break-word; background: var(--soft); padding: 8px; border-radius: 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; } .chip { background: var(--soft); border-radius: 99px; padding: 5px 11px; font-size: 13px; }
+  .chip.big { font-size: 16px; font-weight: 700; padding: 8px 14px; background: var(--card); border: 1px solid var(--line); }
+  .k-h { font-size: 13px; color: var(--hint); margin-bottom: 8px; }
+  .bar { height: 8px; background: var(--soft); border-radius: 99px; overflow: hidden; } .bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+  .item.pick { cursor: pointer; } .item.pick.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .total { margin-top: 12px; font-size: 16px; } .mini { background: var(--soft); border-radius: 10px; padding: 8px; text-align: center; }
+  .mini b { display: block; font-size: 17px; } .mini small { color: var(--hint); font-size: 12px; }
+  .ig-head { display: flex; align-items: center; gap: 12px; }
+  .ig-av { width: 44px; height: 44px; border-radius: 50%; flex: none; display: flex; align-items: center; justify-content: center; color: #fff;
+    font-weight: 700; font-size: 18px; background: linear-gradient(45deg, #F9A13A, #E1306C 55%, #833AB4); }
+  .rich { line-height: 1.5; } .rich code { background: var(--soft); padding: 0 4px; border-radius: 4px; }
 </style>
 </head>
 <body>
@@ -524,6 +537,7 @@
       ["billing", "Obuna", state.tenant.status === "owner" ? "Sizning kanalingiz: obuna kerak emas"
         : state.tenant.until ? state.tenant.until + "gacha · tariflar va to'lov" : "Tariflar va to'lov", ["M3 6h18v12H3z", "M3 10h18", "M7 15h3"]]
     ];
+    items.push(["instagram", "Instagram", "Akkaunt tahlili va target (reklama)", ["M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4z", "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M17.5 6.5v.01"]]);
     items.push(["tour", "Panel bilan tanishish", "Bo'limlar va tugmalar nima qilishini qayta ko'rish", ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z", "M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14", "M12 17.5v.01"]]);
     if (state.is_admin) items.push(["admin", "Admin", "Platforma: foydalanuvchilar, tariflar, Payme", ["M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"]]);
     return [
@@ -928,10 +942,267 @@
     ];
   }
 
+  // ---------- Instagram: ulash, tahlil, target, natijalar ----------
+  var IG = { status: null, sub: "analysis", analysis: null, media: null, sel: null, aud: null, camps: null,
+    busy: "", daily: 3, days: 5, goal: "faollik", nonce: "" };
+
+  function igRefresh() { if (tab === "instagram") render(); }
+
+  function igLoad() {
+    api("/api/instagram").then(function (d) { IG.status = d; }).catch(function (e) { IG.status = { error: e.message }; })
+      .then(igRefresh);
+  }
+
+  // Claude matni (Telegram HTML): faqat b, i, u, code, br va https havolalar qoldiriladi, qolgani oddiy matn.
+  function richText(html) {
+    var doc = new DOMParser().parseFromString("<div>" + String(html || "").replace(/\n/g, "<br>") + "</div>", "text/html");
+    function walk(node) {
+      return Array.prototype.map.call(node.childNodes, function (n) {
+        if (n.nodeType === 3) return document.createTextNode(n.textContent);
+        if (n.nodeType !== 1) return null;
+        var t = n.tagName.toLowerCase();
+        if (t === "br") return h("br");
+        if (["b", "strong", "i", "em", "u", "code"].indexOf(t) >= 0) return h(t, null, walk(n));
+        if (t === "a" && /^https:\/\//.test(n.getAttribute("href") || "")) {
+          var href = n.getAttribute("href");
+          return h("a", { href: href, onclick: function (e) { e.preventDefault(); openLink(href); } }, walk(n));
+        }
+        return h("span", null, walk(n));
+      });
+    }
+    return h("div", { class: "rich" }, walk(doc.body.firstChild));
+  }
+
+  function igBusy(name, promise) {
+    IG.busy = name; igRefresh();
+    return promise.catch(function (e) { haptic("error"); toast(e.message); })
+      .then(function () { IG.busy = ""; igRefresh(); });
+  }
+
+  function igConnectCard() {
+    var input = h("textarea", { placeholder: "Meta kirish tokeni (EAA…)", style: "min-height:90px", autocomplete: "off" });
+    var btn = h("button", { class: "btn", onclick: function () {
+      if (!input.value.trim()) return toast("Tokenni kiriting");
+      btn.disabled = true;
+      api("/api/instagram/connect", { token: input.value.trim() }).then(function (d) {
+        IG.status = d; haptic("success"); toast("Instagram ulandi: @" + d.username); igRefresh();
+      }).catch(function (e) { haptic("error"); toast(e.message); btn.disabled = false; });
+    } }, "Ulash");
+    return [
+      h("div", { class: "card" },
+        h("div", { class: "t", style: "font-weight:700;font-size:17px" }, "Instagram ulanmagan"),
+        h("ol", { class: "steps" },
+          h("li", null, "Instagram akkaunt Business yoki Creator bo'lsin va Facebook sahifaga ulangan bo'lsin."),
+          h("li", null, "developers.facebook.com → Graph API Explorer: ilovani tanlab, shu ruxsatlar bilan token oling:",
+            h("code", { class: "perm" }, (IG.status && IG.status.permissions) || "")),
+          h("li", null, "Tokenni pastga qo'yib, «Ulash»ni bosing."))),
+      h("div", { class: "card stack", style: "margin-top:12px" }, input, btn,
+        h("div", { class: "note", style: "margin:0" }, "Token faqat serverda saqlanadi va panelda qayta ko'rsatilmaydi."))
+    ];
+  }
+
+  function igAnalysis() {
+    var a = IG.analysis;
+    var run = h("button", { class: "btn" + (a ? " ghost" : ""), disabled: !!IG.busy, onclick: function () {
+      igBusy("analysis", api("/api/instagram/analysis", {}).then(function (d) { IG.analysis = d; haptic("success"); }));
+    } }, IG.busy === "analysis" ? "Tahlil qilinmoqda…" : a ? "Qayta tahlil qilish" : "Akkauntni tahlil qilish");
+    if (!a) return [h("div", { class: "card stack" },
+      h("div", { class: "note", style: "margin:0" }, "Oxirgi 30 post: obunachilar, ER, qamrov, qaysi turdagi postlar yaxshi ishlaydi, " +
+        "eng yaxshi vaqt va top postlar. Keyin Claude tavsiya va 7 kunlik reja yozadi."), run)];
+    var s = a.stats, kinds = Object.keys(s.kinds || {});
+    var maxAvg = Math.max.apply(null, kinds.map(function (k) { return s.kinds[k].avg; }).concat([1]));
+    var acc = Object.keys(s.account_28d || {});
+    return [
+      h("div", { class: "grid" },
+        stat(String(s.followers).replace(/\B(?=(\d{3})+(?!\d))/g, " "), "Obunachilar", s.media_count + " ta post"),
+        stat(s.er + "%", "ER", a.grade),
+        stat(String(s.per_week), "Haftasiga post", "oxirgi " + s.analyzed + " ta bo'yicha"),
+        stat(s.avg_reach ? String(s.avg_reach) : "—", "O'rtacha qamrov", "o'rt. faollik " + s.avg_engagement)),
+      acc.length ? h("div", { class: "card", style: "margin-top:10px" },
+        h("div", { class: "k-h" }, "Oxirgi 28 kun"),
+        h("div", { class: "chips" }, acc.map(function (k) {
+          return h("span", { class: "chip" }, (a.account_names[k] || k) + ": ", h("b", null, String(s.account_28d[k])));
+        }))) : null,
+      kinds.length ? h("h2", null, "Post turlari") : null,
+      kinds.length ? h("div", { class: "card stack" }, kinds.map(function (k) {
+        var v = s.kinds[k];
+        return h("div", null, h("div", { class: "meta", style: "margin:0 0 4px" }, h("b", { style: "color:var(--ink)" }, k),
+          h("span", null, v.count + " ta · o'rtacha " + v.avg + " faollik")),
+          h("div", { class: "bar" }, h("i", { style: "width:" + Math.max(4, Math.round(v.avg / maxAvg * 100)) + "%" })));
+      })) : null,
+      s.best_hours.length ? h("h2", null, "Eng yaxshi vaqt") : null,
+      s.best_hours.length ? h("div", { class: "chips" }, s.best_hours.map(function (x) { return h("span", { class: "chip big" }, x); })) : null,
+      s.top.length ? h("h2", null, "Top postlar") : null,
+      h("div", { class: "stack" }, s.top.map(function (p, i) {
+        return h("div", { class: "item" },
+          h("div", { class: "meta" }, h("span", { class: "badge ok" }, (i + 1) + "-o'rin"), h("span", { class: "badge" }, p.type),
+            h("span", null, "❤️ " + p.likes + " · 💬 " + p.comments + (p.saved ? " · 🔖 " + p.saved : ""))),
+          h("div", { class: "clip" }, p.caption || "Izohsiz"),
+          h("div", { class: "row", style: "margin-top:4px" },
+            p.link ? h("button", { class: "link", onclick: function () { openLink(p.link); } }, "Ochish →") : null,
+            IG.status.ad_account ? h("button", { class: "link", style: "text-align:right", onclick: function () {
+              IG.sub = "target"; IG.sel = p.id; IG.aud = null; igRefresh(); if (!IG.media) igMedia();
+            } }, "Reklama qilish 🎯") : null));
+      })),
+      a.advice ? h("h2", null, "Claude tavsiyalari") : null,
+      a.advice ? h("div", { class: "card" }, richText(a.advice)) : null,
+      h("div", { style: "margin-top:14px" }, run)
+    ];
+  }
+
+  function igMedia() {
+    return igBusy("media", api("/api/instagram/media").then(function (d) { IG.media = d.media; }));
+  }
+
+  function numInput(key, min, max) {
+    var el = h("input", { type: "number", min: String(min), max: String(max), step: key === "daily" ? "0.5" : "1", value: String(IG[key]) });
+    el.addEventListener("change", function () {
+      var v = Number(el.value);
+      if (!(v >= min && v <= max)) { toast(min + "–" + max + " oralig'ida bo'lsin"); el.value = IG[key]; return; }
+      IG[key] = key === "days" ? Math.round(v) : v; IG.aud = null; igRefresh();
+    });
+    return el;
+  }
+
+  function igTarget() {
+    var st = IG.status, cur = st.currency || "USD";
+    if (!st.ad_account) return [h("div", { class: "card" }, h("div", { class: "note", style: "margin:0" },
+      "Reklama hisobi topilmadi. ads_management ruxsati bilan tokenni qayta ulang va Meta'da faol reklama hisobi borligini tekshiring."))];
+    if (!IG.media) {
+      if (IG.busy !== "media") setTimeout(igMedia, 0);
+      return [h("div", { class: "card empty" }, "Postlar yuklanmoqda…")];
+    }
+    var total = Math.round(IG.daily * IG.days * 100) / 100;
+    var goals = h("div", { class: "seg" }, [["faollik", "Faollik"], ["qamrov", "Qamrov"]].map(function (g) {
+      return h("button", { class: IG.goal === g[0] ? "on" : "", onclick: function () { IG.goal = g[0]; igRefresh(); } }, g[1]);
+    }));
+    var out = [
+      h("h2", null, "1. Postni tanlang"),
+      IG.media.length ? h("div", { class: "stack" }, IG.media.map(function (m) {
+        return h("div", { class: "item pick" + (IG.sel === m.id ? " on" : ""), onclick: function () {
+          IG.sel = m.id; IG.aud = null; igRefresh(); } },
+          h("div", { class: "meta" }, h("span", { class: "badge" + (IG.sel === m.id ? " ok" : "") }, IG.sel === m.id ? "✓ " + m.type : m.type),
+            h("span", null, m.date), h("span", null, "❤️ " + m.likes + " · 💬 " + m.comments)),
+          h("div", { class: "clip" }, m.caption || "Izohsiz"));
+      })) : h("div", { class: "card empty" }, "Instagram'da hali post yo'q"),
+      h("h2", null, "2. Byudjet va maqsad"),
+      h("div", { class: "card" },
+        h("div", { class: "kv", style: "margin-top:0" },
+          h("div", null, h("label", null, "Kuniga, " + cur), numInput("daily", 1, st.max_daily)),
+          h("div", null, h("label", null, "Necha kun"), numInput("days", 1, st.max_days))),
+        h("div", { style: "margin-top:12px" }, goals),
+        h("div", { class: "note" }, IG.goal === "faollik" ? "Faollik: ko'proq layk, izoh va saqlash." : "Qamrov: post imkon qadar ko'p odamga ko'rinadi."),
+        h("div", { class: "total" }, "Jami: ", h("b", null, total + " " + cur)))
+    ];
+    if (!IG.sel) return out;
+    if (!IG.aud) {
+      out.push(h("div", { style: "margin-top:16px" }, h("button", { class: "btn", disabled: !!IG.busy, onclick: function () {
+        igBusy("aud", api("/api/instagram/audience", { media_id: IG.sel }).then(function (d) {
+          IG.aud = d; IG.nonce = String(Date.now()) + Math.random().toString(36).slice(2, 8);
+        }));
+      } }, IG.busy === "aud" ? "Auditoriya hisoblanmoqda…" : "Auditoriyani tanlash")));
+      return out;
+    }
+    var a = IG.aud;
+    function ageInput(key) {
+      var el = h("input", { type: "number", min: "13", max: "65", value: String(a[key]) });
+      el.addEventListener("change", function () { var v = Math.round(Number(el.value)); if (v >= 13 && v <= 65) a[key] = v; else el.value = a[key]; });
+      return el;
+    }
+    var genders = h("div", { class: "seg" }, [["all", "Hamma"], ["male", "Erkaklar"], ["female", "Ayollar"]].map(function (g) {
+      return h("button", { class: a.gender === g[0] ? "on" : "", onclick: function () { a.gender = g[0]; igRefresh(); } }, g[1]);
+    }));
+    var launch = h("button", { class: "btn", disabled: !!IG.busy, onclick: function () {
+      if (a.age_min > a.age_max) return toast("Yosh oralig'i noto'g'ri");
+      confirmThen("Reklama yoqilsinmi? Reklama hisobingizdan " + total + " " + cur + " gacha yechiladi (kuniga " +
+        IG.daily + " " + cur + ", " + IG.days + " kun).", function () {
+        igBusy("launch", api("/api/instagram/launch", { confirm: true, nonce: IG.nonce, media_id: IG.sel, daily: IG.daily,
+          days: IG.days, goal: IG.goal, age_min: a.age_min, age_max: a.age_max, gender: a.gender }).then(function () {
+          haptic("success"); toast("Reklama yoqildi 🚀"); IG.sel = null; IG.aud = null; IG.camps = null; IG.sub = "results";
+        }));
+      });
+    } }, IG.busy === "launch" ? "Yoqilmoqda…" : "Reklamani yoqish · " + total + " " + cur);
+    out.push(h("h2", null, "3. Auditoriya"),
+      h("div", { class: "card" },
+        h("div", { class: "note", style: "margin:0 0 10px" }, "O'zbekiston · Instagram lenta, Stories, Reels, Explore"),
+        h("div", { class: "kv", style: "margin-top:0" },
+          h("div", null, h("label", null, "Yoshdan"), ageInput("age_min")),
+          h("div", null, h("label", null, "Yoshgacha"), ageInput("age_max"))),
+        h("div", { style: "margin-top:12px" }, genders),
+        a.reason ? h("div", { class: "note" }, "Claude: " + a.reason) : null,
+        a.link ? h("button", { class: "link", onclick: function () { openLink(a.link); } }, "Postni ko'rish →") : null),
+      h("div", { style: "margin-top:16px" }, launch),
+      h("p", { class: "note" }, "Tasdiqlaganingizdan keyin Meta tekshiruvidan o'tib, ko'rsatila boshlaydi. Istalgan payt «Natijalar» bo'limida to'xtatish mumkin."));
+    return out;
+  }
+
+  var CAMP_STATUS = { ACTIVE: ["Faol", "ok"], PAUSED: ["To'xtatilgan", "warn"], CAMPAIGN_PAUSED: ["To'xtatilgan", "warn"],
+    IN_PROCESS: ["Tekshiruvda", "warn"], PENDING_REVIEW: ["Tekshiruvda", "warn"], DISAPPROVED: ["Rad etilgan", "err"],
+    WITH_ISSUES: ["Muammo bor", "err"], DELETED: ["O'chirilgan", ""], ARCHIVED: ["Tugagan", ""] };
+
+  function igResults() {
+    if (!IG.camps) {
+      if (IG.busy !== "camps") setTimeout(function () {
+        igBusy("camps", api("/api/instagram/campaigns").then(function (d) { IG.camps = d.campaigns; }));
+      }, 0);
+      return [h("div", { class: "card empty" }, "Natijalar yuklanmoqda…")];
+    }
+    if (!IG.camps.length) return [h("div", { class: "card empty" }, "Hali reklama yoqilmagan. «Target» bo'limidan boshlang.")];
+    return [h("div", { class: "stack" }, IG.camps.map(function (c) {
+      if (c.error) return h("div", { class: "item" }, h("div", { class: "meta" }, h("span", null, "Kampaniya " + c.id)), h("div", { class: "note err" }, c.error));
+      var s = CAMP_STATUS[c.status] || [c.status, ""], budget = c.daily * c.days;
+      var pct = budget ? Math.min(100, Math.round(c.spend / budget * 100)) : 0;
+      var toggle = c.status === "ACTIVE" || c.status === "PAUSED" ? h("button", { class: "btn " + (c.status === "ACTIVE" ? "line" : "ghost"),
+        style: "margin-top:10px;min-height:42px", disabled: !!IG.busy, onclick: function () {
+          var on = c.status !== "ACTIVE";
+          igBusy("camp", api("/api/instagram/campaign", { id: c.id, active: on }).then(function (d) {
+            IG.camps = d.campaigns; toast(on ? "Davom etmoqda ▶️" : "To'xtatildi ⏸");
+          }));
+        } }, c.status === "ACTIVE" ? "⏸ To'xtatish" : "▶️ Davom ettirish") : null;
+      return h("div", { class: "item" },
+        h("div", { class: "meta" }, h("span", { class: "badge " + s[1] }, s[0]), h("span", null, c.end ? c.end + "gacha" : ""),
+          h("span", null, "#" + c.id)),
+        h("div", null, "Sarf: ", h("b", null, c.spend + " / " + budget + " " + c.currency)),
+        h("div", { class: "bar", style: "margin:6px 0 10px" }, h("i", { style: "width:" + pct + "%" })),
+        h("div", { class: "grid3" },
+          h("div", { class: "mini" }, h("b", null, String(c.reach)), h("small", null, "qamrov")),
+          h("div", { class: "mini" }, h("b", null, String(c.impressions)), h("small", null, "ko'rish")),
+          h("div", { class: "mini" }, h("b", null, String(c.engagement || c.clicks)), h("small", null, c.engagement ? "faollik" : "klik"))),
+        toggle);
+    })), h("button", { class: "btn ghost", style: "margin-top:12px", disabled: !!IG.busy, onclick: function () { IG.camps = null; igRefresh(); } }, "Yangilash")];
+  }
+
+  function viewInstagram() {
+    var st = IG.status;
+    if (!st) { setTimeout(igLoad, 0); return [h("div", { class: "card empty" }, "Yuklanmoqda…")]; }
+    if (st.error) return [h("div", { class: "card note err" }, st.error)];
+    if (!st.connected) return igConnectCard();
+    var subs = h("div", { class: "seg", style: "margin-top:12px" }, [["analysis", "Tahlil"], ["target", "Target"], ["results", "Natijalar"]].map(function (x) {
+      return h("button", { class: IG.sub === x[0] ? "on" : "", onclick: function () { IG.sub = x[0]; igRefresh(); } }, x[1]);
+    }));
+    var body = IG.sub === "target" ? igTarget() : IG.sub === "results" ? igResults() : igAnalysis();
+    return [
+      h("div", { class: "card ig-head" },
+        h("div", { class: "ig-av" }, (st.username || "?").slice(0, 1).toUpperCase()),
+        h("div", { style: "flex:1;min-width:0" }, h("div", { style: "font-weight:700;font-size:17px" }, "@" + st.username),
+          h("div", { class: "note", style: "margin:2px 0 0" }, st.page + (st.ad_account ? " · reklama hisobi " + st.currency : " · reklama hisobi yo'q"))),
+        h("span", { class: "badge ok" }, "Ulangan")),
+      subs, h("div", { style: "margin-top:4px" }, body),
+      h("button", { class: "btn line", style: "margin-top:28px;color:var(--danger)", onclick: function () {
+        confirmThen("Instagram uzilsinmi? Token o'chiriladi. Yoqilgan reklamalar Meta'da o'z muddatigacha ishlaydi.", function () {
+          api("/api/instagram/disconnect", {}).then(function (d) {
+            IG = { status: d, sub: "analysis", analysis: null, media: null, sel: null, aud: null, camps: null, busy: "", daily: 3, days: 5, goal: "faollik", nonce: "" };
+            toast("Instagram uzildi"); igRefresh();
+          }).catch(function (e) { toast(e.message); });
+        });
+      } }, "Instagram'ni uzish")
+    ];
+  }
+
   var VIEWS = { today: viewToday, posts: viewPosts, replies: viewReplies, brand: viewBrand, settings: viewSettings,
-    billing: viewBilling, admin: viewAdmin, more: viewMore };
-  var NAV_OF = { brand: "more", billing: "more", admin: "more" };
-  var PAGE_TITLE = { brand: "Brend", billing: "Obuna", admin: "Admin" };
+    billing: viewBilling, admin: viewAdmin, more: viewMore, instagram: viewInstagram };
+  var NAV_OF = { brand: "more", billing: "more", admin: "more", instagram: "more" };
+  var PAGE_TITLE = { brand: "Brend", billing: "Obuna", admin: "Admin", instagram: "Instagram" };
 
   function goBack() { if (document.getElementById("tour")) return; go(NAV_OF[tab] || "today"); }
 

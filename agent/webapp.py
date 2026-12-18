@@ -6,11 +6,12 @@ from datetime import timedelta
 import hashlib
 import hmac
 import json
+import re
 import time
 from pathlib import Path
 from urllib.parse import parse_qsl
 
-from . import billing, brand as brandmod, config, images, schedule
+from . import billing, brand as brandmod, config, images, instagram as igmod, schedule
 from .db import DB, Order, Plan, Tenant, aware, local_day, now
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -280,6 +281,63 @@ class Panel:
         self.jobs.submit(self._run, t, self.bot.send_draft, t, topic)
         return {"ok": True, "message": "Qoralama bir necha soniyada chatga keladi"}
 
+    # --- Instagram (tahlil va target) ---
+    def ig_status(self, t: Tenant, body=None) -> dict:
+        return self.bot.ig_public(self.bot._ig(t))
+
+    def ig_connect(self, t: Tenant, body: dict) -> dict:
+        token = (body or {}).get("token")
+        if not isinstance(token, str) or not token.strip() or len(token) > 2000:
+            raise ValueError("Tokenni kiriting")
+        self.bot.ig_connect(t.owner_id, token)
+        return self.ig_status(t)
+
+    def ig_disconnect(self, t: Tenant, body=None) -> dict:
+        self.bot.ig_disconnect(t.owner_id)
+        return self.ig_status(t)
+
+    def ig_analysis(self, t: Tenant, body=None) -> dict:
+        self._require_active(t)
+        st = self.bot.ig_stats(t)
+        return {"stats": st, "advice": self.bot.ig_advice(t, st) if st["analyzed"] else "",
+                "grade": igmod.er_grade(st["er"]),
+                "account_names": igmod.METRIC_NAMES}
+
+    def ig_media(self, t: Tenant, body=None) -> dict:
+        return {"media": self.bot.ig_media(t, limit=12)}
+
+    def ig_audience(self, t: Tenant, body: dict) -> dict:
+        self._require_active(t)
+        media_id = str((body or {}).get("media_id") or "")
+        if not re.fullmatch(r"\w{1,40}", media_id):
+            raise ValueError("Post tanlanmagan")
+        return self.bot.ig_audience(t, media_id)
+
+    def ig_launch(self, t: Tenant, body: dict) -> dict:
+        body = body or {}
+        if body.get("confirm") is not True:
+            raise ValueError("Tasdiqlash kerak")
+        try:
+            daily, days = float(body.get("daily")), int(body.get("days"))
+            audience = {"age_min": int(body.get("age_min")), "age_max": int(body.get("age_max")),
+                        "gender": body.get("gender") if body.get("gender") in ("male", "female") else "all"}
+        except (TypeError, ValueError):
+            raise ValueError("Byudjet yoki auditoriya noto'g'ri")
+        nonce = str(body.get("nonce") or "")[:40]
+        if not nonce:
+            raise ValueError("Tasdiqlash kerak")
+        res = self.bot.ig_launch(t, str(body.get("media_id") or ""), daily, days, str(body.get("goal") or ""),
+                                 audience, key=f"panel:{nonce}")
+        return {"campaign_id": res["campaign_id"], "end": res["end"][:10]}
+
+    def ig_campaigns(self, t: Tenant, body=None) -> dict:
+        return {"campaigns": self.bot.ig_campaigns(t)}
+
+    def ig_campaign(self, t: Tenant, body: dict) -> dict:
+        body = body or {}
+        self.bot.ig_set_status(t, str(body.get("id") or ""), active=body.get("active") is True)
+        return {"campaigns": self.bot.ig_campaigns(t)}
+
     @staticmethod
     def _require_active(t: Tenant) -> None:
         if not t.is_active():
@@ -325,7 +383,14 @@ class Panel:
             return 200, data
         routes = {("POST", "/api/settings"): self.update_settings, ("POST", "/api/brand"): self.save_brand,
                   ("POST", "/api/post"): self.post_now, ("POST", "/api/draft"): self.draft,
-                  ("POST", "/api/order"): self.order, ("POST", "/api/channel/remove"): self.remove_channel}
+                  ("POST", "/api/order"): self.order, ("POST", "/api/channel/remove"): self.remove_channel,
+                  ("GET", "/api/instagram"): self.ig_status, ("POST", "/api/instagram/connect"): self.ig_connect,
+                  ("POST", "/api/instagram/disconnect"): self.ig_disconnect,
+                  ("POST", "/api/instagram/analysis"): self.ig_analysis, ("GET", "/api/instagram/media"): self.ig_media,
+                  ("POST", "/api/instagram/audience"): self.ig_audience,
+                  ("POST", "/api/instagram/launch"): self.ig_launch,
+                  ("GET", "/api/instagram/campaigns"): self.ig_campaigns,
+                  ("POST", "/api/instagram/campaign"): self.ig_campaign}
         fn = routes.get((method, path))
         if not fn:
             return 404, {"error": "topilmadi"}
@@ -333,5 +398,7 @@ class Panel:
             return 400, {"error": "Avval botni kanalingizga qo'shing"}
         try:
             return 200, fn(t, body)
-        except ValueError as e:
+        except (ValueError, igmod.MetaError) as e:
             return 400, {"error": str(e)}
+        except OSError:
+            return 502, {"error": "Meta (Instagram) bilan aloqa bo'lmadi, birozdan keyin urinib ko'ring"}

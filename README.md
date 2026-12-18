@@ -46,7 +46,11 @@ yoki Panel → Ko'proq → «Kanalni uzish». Uzilgan kanal qayta ulansa, brend 
 1. Instagram akkaunt **Business yoki Creator** bo'lsin va Facebook sahifaga ulangan bo'lsin.
 2. [Graph API Explorer](https://developers.facebook.com/tools/explorer/) da token oling, ruxsatlar:
    `instagram_basic, instagram_manage_insights, pages_show_list, pages_read_engagement, ads_management, business_management`.
-3. Botga: `/instagram ulash TOKEN` (xabar darhol o'chiriladi; token panelga chiqmaydi). Uzish: `/instagram uzish`.
+3. Botga: `/instagram ulash TOKEN` (xabar darhol o'chiriladi) yoki **Panel → Ko'proq → Instagram** ga tokenni qo'ying.
+   Token panelga qayta chiqmaydi. Uzish: `/instagram uzish` yoki paneldagi «Instagram'ni uzish».
+
+Panelda xuddi shu imkoniyatlar: **Tahlil** (ko'rsatkichlar, post turlari, eng yaxshi vaqt, top postlar, Claude tavsiyalari),
+**Target** (post → byudjet va maqsad → auditoriyani tahrirlash → tasdiqlab yoqish), **Natijalar** (sarf, qamrov, to'xtatish).
 
 | Buyruq | Nima qiladi |
 |---|---|

@@ -244,3 +244,55 @@ def test_disconnect(world, meta):
     assert world.db.get_tenant(world.t.id).meta["instagram"] == {}
     world.bot.handle(private("/tahlil"))
     assert "Avval Instagram" in world.tg.texts_to(OWNER)[-1]
+
+
+# --- panel (Mini App) ---
+
+@pytest.fixture
+def panel(world):
+    from concurrent.futures import ThreadPoolExecutor
+    from agent import webapp
+    return webapp.Panel(world.bot, world.db, ThreadPoolExecutor(1))
+
+
+def test_panel_connect_never_returns_token(world, meta, panel):
+    code, d = panel.handle(OWNER, "GET", "/api/instagram", None)
+    assert code == 200 and d["connected"] is False and "ads_management" in d["permissions"]
+    assert panel.handle(OWNER, "POST", "/api/instagram/connect", {"token": ""})[0] == 400
+    code, d = panel.handle(OWNER, "POST", "/api/instagram/connect", {"token": "SECRET_TOKEN"})
+    assert code == 200 and d["username"] == "ali_ustoz" and d["ad_account"] == "act_9"
+    for path in ("/api/instagram", "/api/summary"):
+        assert "SECRET_TOKEN" not in str(panel.handle(OWNER, "GET", path, None)[1])
+    assert panel.handle(999, "GET", "/api/instagram", None)[0] == 400  # kanali yo'q odam
+
+
+def test_panel_analysis_and_media(world, meta, panel):
+    assert panel.handle(OWNER, "POST", "/api/instagram/analysis", {})[0] == 400  # ulanmagan
+    panel.handle(OWNER, "POST", "/api/instagram/connect", {"token": "T"})
+    code, d = panel.handle(OWNER, "POST", "/api/instagram/analysis", {})
+    assert code == 200 and d["stats"]["followers"] == 2000 and d["advice"] and d["grade"]
+    code, d = panel.handle(OWNER, "GET", "/api/instagram/media", None)
+    assert [m["id"] for m in d["media"]] == ["m1", "m2", "m3"] and d["media"][1]["type"] == "Reels"
+
+
+def test_panel_target_requires_confirm_and_runs_once(world, meta, panel):
+    panel.handle(OWNER, "POST", "/api/instagram/connect", {"token": "T"})
+    code, aud = panel.handle(OWNER, "POST", "/api/instagram/audience", {"media_id": "m2"})
+    assert code == 200 and aud["age_min"] == 16 and aud["currency"] == "USD"
+    assert panel.handle(OWNER, "POST", "/api/instagram/audience", {"media_id": "m3"})[0] == 400  # musiqa
+    body = {"media_id": "m2", "daily": 5, "days": 7, "goal": "faollik", "age_min": 18, "age_max": 30,
+            "gender": "female", "nonce": "abc"}
+    assert panel.handle(OWNER, "POST", "/api/instagram/launch", body)[0] == 400  # confirm yo'q
+    assert not meta.posts()
+    code, d = panel.handle(OWNER, "POST", "/api/instagram/launch", {**body, "confirm": True})
+    assert code == 200 and d["campaign_id"] == "o1"
+    adset = dict(meta.posts())["act_9/adsets"]
+    assert '"genders": [2]' in adset["targeting"] and '"age_max": 30' in adset["targeting"]
+    n = len(meta.posts())
+    code, d = panel.handle(OWNER, "POST", "/api/instagram/launch", {**body, "confirm": True})
+    assert code == 400 and "allaqachon" in d["error"] and len(meta.posts()) == n
+    code, d = panel.handle(OWNER, "GET", "/api/instagram/campaigns", None)
+    assert d["campaigns"][0]["id"] == "o1" and d["campaigns"][0]["spend"] == 4.5
+    code, d = panel.handle(OWNER, "POST", "/api/instagram/campaign", {"id": "o1", "active": False})
+    assert code == 200 and meta.posts()[-1][1]["status"] == "PAUSED"
+    assert panel.handle(OWNER, "POST", "/api/instagram/campaign", {"id": "777", "active": False})[0] == 400
