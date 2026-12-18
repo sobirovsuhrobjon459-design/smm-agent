@@ -9,7 +9,7 @@ import logging
 import re
 import threading
 
-from . import billing, brand as brandmod, config, emoji as emojimod, images, schedule, writer
+from . import billing, brand as brandmod, config, emoji as emojimod, images, instagram as igmod, schedule, writer
 from .db import DB, Tenant, aware, local_day, now
 from .telegram_api import CAPTION_LIMIT, TelegramError, strip_html, visible_len
 
@@ -41,6 +41,8 @@ HELP = """<b>Buyruqlar</b>
 • /obuna: tariflar va to'lov
 • /reja: 7 kunlik kontent reja
 • /insta [mavzu], /youtube mavzu, /reklama maqsad
+• /instagram: Instagram akkauntni ulash · /tahlil: akkaunt tahlili
+• /target [kunlik byudjet] [kun]: postni reklama qilish · /target holat: natijalar
 
 Qoralama tugmalari: ⚡ kanalga joylash · 🔄 boshqa variant · ❌ o'chirish"""
 
@@ -59,6 +61,9 @@ COMMANDS = [
     ("insta", "Instagram uchun post va rasm"),
     ("youtube", "YouTube video ssenariysi"),
     ("reklama", "Reklama matnlari"),
+    ("instagram", "Instagram akkauntni ulash"),
+    ("tahlil", "Instagram akkaunt tahlili"),
+    ("target", "Instagram postni reklama qilish (target)"),
     ("yordam", "Barcha buyruqlar"),
 ]
 ADMIN_COMMANDS = [("mijozlar", "Barcha mijozlar va xarajat"), ("uzaytir", "Obunani uzaytirish: /uzaytir 3 30")]
@@ -468,6 +473,8 @@ class Bot:
             note = self._theme_button((cq.get("from") or {}).get("id"), action, chat_id, mid)
         elif action.startswith(("rm:", "rmok:", "rmno")):
             note = self._remove_button((cq.get("from") or {}).get("id"), action, chat_id, mid)
+        elif action.startswith("ig:") and t:
+            note = self._ig_button(t, action, chat_id, mid)
         elif not t:
             note = "Avval kanalingizni ulang: /start"
         elif action in ("now", "ok", "q"):
@@ -644,6 +651,8 @@ class Bot:
             return self.send_channels(uid)
         if cmd in ("/dizayn", "/design", "/uslub"):
             return self.send_themes(t)
+        if cmd in ("/instagram", "/ig"):
+            return self.instagram_command(uid, arg, msg.get("message_id"))
         entities = msg.get("entities")
         if cmd in ("/emoji", "/emojilar") or (not cmd.startswith("/") and emojimod.only_custom(text, entities)):
             return self.emoji_command(uid, text, entities, arg)
@@ -666,6 +675,10 @@ class Bot:
                 self.tg.send_html(uid, writer.ad_texts(arg or "kanalga obunachi yig'ish", client=self.ai))
             elif cmd == "/insta":
                 self._send_instagram(t, arg or None)
+            elif cmd in ("/tahlil", "/analiz"):
+                self.instagram_report(t)
+            elif cmd in ("/target", "/boost"):
+                self.target_command(t, arg)
             elif cmd == "/post":
                 self.send_draft(t, arg or None)
             elif cmd.startswith("/"):
@@ -785,6 +798,246 @@ class Bot:
         photo = self.tg.send_photo(t.owner_id, png, caption="📸 Instagram uchun rasm (saqlab oling)", html=False)
         self.tg.call("sendMessage", chat_id=t.owner_id, text=caption[:4096],
                      reply_parameters={"message_id": photo["message_id"]})
+
+
+    # --- Instagram: ulash, tahlil, target ---
+    def _ig(self, t: Tenant) -> dict:
+        """Egasining Instagram ulanishi (istalgan kanalida saqlangan bo'lsa). Har safar bazadan yangidan o'qiladi:
+        qo'ldagi Tenant obyekti eskirgan bo'lishi mumkin (ikki marta bosishdan himoya shunga tayanadi)."""
+        for x in self.db.tenants_by_owner(t.owner_id):
+            data = (x.meta or {}).get("instagram")
+            if isinstance(data, dict) and data.get("token"):
+                return data
+        return {}
+
+    def _save_ig(self, owner_id: int, data: dict) -> None:
+        for x in self.db.tenants_by_owner(owner_id):
+            self.db.merge_json(x.id, "meta", {"instagram": data})
+
+    def instagram_command(self, uid: int, arg: str, mid: int | None = None) -> None:
+        mine = self.db.tenants_by_owner(uid)
+        if not mine:
+            return
+        t = mine[-1]
+        word, _, rest = arg.partition(" ")
+        if word.lower() in ("ulash", "connect", "token") and rest.strip():
+            if mid:
+                with contextlib.suppress(TelegramError):  # token chatda qolmasin
+                    self.tg.call("deleteMessage", chat_id=uid, message_id=mid)
+            token = rest.strip().split()[0]
+            try:
+                token = igmod.long_lived(token)
+                info = igmod.discover(igmod.Meta(token))
+            except (igmod.MetaError, OSError) as e:
+                return self.notify(uid, f"❌ Instagram ulanmadi: {e}")
+            old = self._ig(t)
+            self._save_ig(uid, {**info, "token": token, "campaigns": old.get("campaigns", [])})
+            ads = (f"✅ Reklama hisobi: {info['ad_account_id']} ({info['currency']}): /target ishlaydi"
+                   if info["ad_account_id"] else
+                   "➖ Faol reklama hisobi topilmadi: /target ishlamaydi (ads_management ruxsati va faol hisob kerak)")
+            return self.notify(uid, f"✅ <b>Instagram ulandi: @{html.escape(info['username'])}</b>\n"
+                                    f"Facebook sahifa: {html.escape(info['page_name'])}\n{ads}\n\n"
+                                    "Tahlil: /tahlil · Target: /target", parse_mode="HTML")
+        if word.lower() in ("uzish", "ochirish", "o'chirish", "disconnect"):
+            self._save_ig(uid, {})
+            return self.notify(uid, "🔌 Instagram uzildi: token o'chirildi. Yoqilgan reklamalar Meta'da o'z "
+                                    "muddatigacha ishlaydi (Ads Manager'da to'xtatish mumkin).")
+        ig = self._ig(t)
+        head = (f"📸 <b>Instagram: @{html.escape(ig.get('username', ''))}</b> ulangan.\n"
+                + ("Reklama hisobi: " + html.escape(ig["ad_account_id"]) if ig.get("ad_account_id")
+                   else "Reklama hisobi ulanmagan.")
+                + "\n\n/tahlil: akkaunt tahlili\n/target: postni reklama qilish\n/target holat: reklama natijalari\n"
+                  "Uzish: <code>/instagram uzish</code>") if ig else "📸 <b>Instagram ulanmagan.</b>"
+        guide = ("\n\n<b>Ulash:</b>\n1. Instagram akkauntingiz Business yoki Creator bo'lsin va Facebook sahifaga "
+                 "ulangan bo'lsin.\n2. developers.facebook.com → Graph API Explorer: ilovani tanlab, shu ruxsatlar "
+                 f"bilan token oling: <code>{igmod.PERMISSIONS}</code>.\n"
+                 "3. Botga yuboring: <code>/instagram ulash TOKEN</code> (xabar darhol o'chiriladi).")
+        self.notify(uid, head + ("" if ig else guide), parse_mode="HTML")
+
+    def _need_ig(self, t: Tenant, ads: bool = False) -> dict | None:
+        ig = self._ig(t)
+        if not ig:
+            self.notify(t.owner_id, "📸 Avval Instagram akkauntni ulang: /instagram")
+            return None
+        if ads and not ig.get("ad_account_id"):
+            self.notify(t.owner_id, "Reklama hisobi ulanmagan: ads_management ruxsati bilan tokenni qayta ulang "
+                                    "(/instagram).")
+            return None
+        return ig
+
+    def instagram_report(self, t: Tenant) -> None:
+        ig = self._need_ig(t)
+        if not ig:
+            return
+        self.notify(t.owner_id, "🔎 Instagram akkaunt tahlil qilinmoqda…")
+        try:
+            st = igmod.stats(igmod.fetch(igmod.Meta(ig["token"]), ig["ig_user_id"]))
+        except (igmod.MetaError, OSError) as e:
+            return self.notify(t.owner_id, f"❌ Instagram ma'lumotlarini olib bo'lmadi: {e}")
+        acc = st["account_28d"]
+        lines = [f"📊 <b>@{html.escape(st['username'])}: tahlil</b> (oxirgi {st['analyzed']} ta post)", "",
+                 f"👥 Obunachilar: <b>{st['followers']:,}</b> · postlar: {st['media_count']}".replace(",", " "),
+                 f"💬 O'rtacha faollik: {st['avg_engagement']} · ER: <b>{st['er']}%</b> ({igmod.er_grade(st['er'])})",
+                 f"🗓 Chastota: haftasiga {st['per_week']} ta post"]
+        if st["avg_reach"]:
+            lines.append(f"👁 O'rtacha qamrov: {st['avg_reach']}")
+        if acc:
+            names = {"reach": "qamrov", "views": "ko'rishlar", "accounts_engaged": "faol odamlar",
+                     "total_interactions": "reaksiyalar", "profile_links_taps": "profil havolalari"}
+            lines.append("📈 28 kun: " + ", ".join(f"{names.get(k, k)} {v}" for k, v in acc.items()))
+        if st["kinds"]:
+            lines.append("🎞 Turlar: " + ", ".join(f"{k} {v['count']} ta (o'rt. {v['avg']})"
+                                                   for k, v in st["kinds"].items()))
+        if st["best_hours"]:
+            lines.append("⏰ Eng yaxshi vaqt: " + ", ".join(st["best_hours"]))
+        for i, p in enumerate(st["top"], 1):
+            lines.append(f"🏆 {i}. <a href=\"{html.escape(p['link'])}\">{html.escape(p['type'])}</a>: "
+                         f"{p['engagement']} faollik · {html.escape(_clip(p['caption'], 60))}")
+        self.tg.send_html(t.owner_id, "\n".join(lines))
+        if st["analyzed"]:
+            with self.using(t):
+                self.tg.send_html(t.owner_id, writer.instagram_analysis(st, client=self.ai))
+            if ig.get("ad_account_id") and st["top"]:
+                self.notify(t.owner_id, "🎯 Eng yaxshi postni reklama qilish: /target")
+
+    def target_command(self, t: Tenant, arg: str) -> None:
+        ig = self._need_ig(t, ads=True)
+        if not ig:
+            return
+        meta = igmod.Meta(ig["token"])
+        if arg.strip().lower() in ("holat", "natija", "status"):
+            return self._target_status(t, ig, meta)
+        nums = [float(x.replace(",", ".")) for x in arg.split() if re.fullmatch(r"\d+([.,]\d+)?", x)]
+        daily = nums[0] if nums else 3
+        days = int(nums[1]) if len(nums) > 1 else 5
+        goal = "q" if "qamrov" in arg.lower() else "f"
+        if not 1 <= daily <= igmod.MAX_DAILY or not 1 <= days <= igmod.MAX_DAYS:
+            return self.notify(t.owner_id, f"Format: /target [kunlik byudjet 1–{igmod.MAX_DAILY}] "
+                                           f"[kun 1–{igmod.MAX_DAYS}] [faollik|qamrov], masalan: /target 5 7")
+        try:
+            media = meta.get(f"{ig['ig_user_id']}/media", fields=igmod.MEDIA_FIELDS, limit=8).get("data", [])
+        except (igmod.MetaError, OSError) as e:
+            return self.notify(t.owner_id, f"❌ Postlarni olib bo'lmadi: {e}")
+        if not media:
+            return self.notify(t.owner_id, "Instagram'da hali post yo'q.")
+        cur = ig.get("currency") or "USD"
+        rows = [[{"text": f"{igmod.kind_of(m)} · {_clip(m.get('caption') or 'izohsiz', 30)} · ❤️{m.get('like_count', 0)}",
+                  "callback_data": f"ig:p:{m['id']}:{daily:g}:{days}:{goal}"}] for m in media]
+        self.notify(t.owner_id, f"🎯 <b>Qaysi postni reklama qilamiz?</b>\nByudjet: kuniga {daily:g} {cur} × {days} kun "
+                                f"= {daily * days:g} {cur} · maqsad: {igmod.GOALS['qamrov' if goal == 'q' else 'faollik'][0]}"
+                                "\nBoshqa byudjet: <code>/target 5 7</code>", parse_mode="HTML",
+                    reply_markup={"inline_keyboard": rows})
+
+    def _target_status(self, t: Tenant, ig: dict, meta) -> None:
+        camps = ig.get("campaigns") or []
+        if not camps:
+            return self.notify(t.owner_id, "Bot orqali yoqilgan reklama hali yo'q: /target")
+        lines, rows = ["📈 <b>Reklamalar</b>", ""], []
+        for c in camps[-5:]:
+            try:
+                r = igmod.results(meta, c["campaign_id"])
+            except (igmod.MetaError, OSError) as e:
+                lines.append(f"• {c['campaign_id']}: {html.escape(str(e))}")
+                continue
+            lines.append(f"• <b>{c['campaign_id']}</b> ({html.escape(r['status'])}): sarf {r['spend']:g} "
+                         f"{html.escape(c.get('currency', ''))} / {c['daily'] * c['days']:g}, qamrov {r['reach']}, "
+                         f"ko'rish {r['impressions']}, klik {r['clicks']}, faollik {r['engagement']}")
+            if r["status"] == "ACTIVE":
+                rows.append([{"text": f"⏸ To'xtatish {c['campaign_id']}", "callback_data": f"ig:stop:{c['campaign_id']}"}])
+            elif r["status"] == "PAUSED":
+                rows.append([{"text": f"▶️ Davom ettirish {c['campaign_id']}", "callback_data": f"ig:go:{c['campaign_id']}"}])
+        self.notify(t.owner_id, "\n".join(lines), parse_mode="HTML",
+                    reply_markup={"inline_keyboard": rows} if rows else None)
+
+    def _ig_button(self, t: Tenant, action: str, chat_id, mid) -> str | None:
+        parts = action.split(":")
+        kind = parts[1] if len(parts) > 1 else ""
+        if kind == "no":
+            self._mark(chat_id, mid, {"inline_keyboard": [[{"text": "❌ Bekor qilindi", "callback_data": "noop"}]]})
+            return "Bekor qilindi"
+        ig = self._ig(t)
+        if not ig.get("ad_account_id"):
+            return "Instagram reklama hisobi ulanmagan: /instagram"
+        meta = igmod.Meta(ig["token"])
+        if kind in ("stop", "go") and len(parts) == 3:
+            if parts[2] not in {c["campaign_id"] for c in ig.get("campaigns") or []}:
+                return "Kampaniya topilmadi"
+            try:
+                igmod.set_status(meta, parts[2], "PAUSED" if kind == "stop" else "ACTIVE")
+            except (igmod.MetaError, OSError) as e:
+                return _clip(str(e), 190)
+            self._mark(chat_id, mid, {"inline_keyboard": []})
+            return "To'xtatildi ⏸" if kind == "stop" else "Davom etmoqda ▶️"
+        if not t.is_active():
+            return "Obuna faol emas: /holat"
+        if kind == "p" and len(parts) == 6:
+            return self._target_preview(t, ig, meta, *parts[2:])
+        if kind == "ok" and len(parts) == 9:
+            return self._target_launch(t, ig, meta, parts[2:], chat_id, mid)
+        return None
+
+    def _target_preview(self, t: Tenant, ig: dict, meta, media_id, daily, days, goal) -> str | None:
+        ok, why = igmod.boostable(meta, media_id)
+        if not ok:
+            return _clip(f"Bu postni reklama qilib bo'lmaydi: {why}", 190)
+        try:
+            post = meta.get(media_id, fields="caption,permalink")
+        except (igmod.MetaError, OSError) as e:
+            return _clip(str(e), 190)
+        with self.using(t):
+            aud = writer.target_audience(post.get("caption") or "", client=self.ai)
+        g = {"all": "a", "male": "m", "female": "w"}[aud["gender"]]
+        cur = ig.get("currency") or "USD"
+        total = float(daily) * int(days)
+        gender = {"all": "hamma", "male": "erkaklar", "female": "ayollar"}[aud["gender"]]
+        text = (f"🎯 <b>Targetni tasdiqlang</b>\n\nPost: {html.escape(post.get('permalink', media_id))}\n"
+                f"Maqsad: {igmod.GOALS['qamrov' if goal == 'q' else 'faollik'][0]}\n"
+                f"Auditoriya: O'zbekiston, {aud['age_min']}–{aud['age_max']} yosh, {gender}\n"
+                f"<i>{html.escape(aud['reason'])}</i>\n"
+                f"Joylar: Instagram lenta, Stories, Reels, Explore\n"
+                f"Byudjet: kuniga {float(daily):g} {cur} × {days} kun = <b>{total:g} {cur}</b>\n\n"
+                "⚠️ Tasdiqlasangiz, reklama hisobingizdan pul yechila boshlaydi. "
+                "Istalgan payt to'xtatish: /target holat")
+        cb = f"ig:ok:{media_id}:{daily}:{days}:{goal}:{aud['age_min']}:{aud['age_max']}:{g}"
+        self.notify(t.owner_id, text, parse_mode="HTML", reply_markup={"inline_keyboard": [
+            [{"text": f"✅ Yoqish ({total:g} {cur})", "callback_data": cb}],
+            [{"text": "❌ Bekor qilish", "callback_data": "ig:no"}]]})
+        return None
+
+    def _target_launch(self, t: Tenant, ig: dict, meta, p: list[str], chat_id, mid) -> str:
+        media_id, daily, days, goal, amin, amax, g = p
+        try:
+            daily_f, days_i, amin_i, amax_i = float(daily), int(days), int(amin), int(amax)
+        except ValueError:
+            return "Noto'g'ri tugma"
+        key = f"{chat_id}:{mid}"
+        with self._publish_lock:  # tugma ikki marta bosilsa, ikki marta pul sarflanmasin
+            fresh = self._ig(t)
+            if key in (fresh.get("launched") or []):
+                return "Bu reklama allaqachon yoqilgan"
+            self._save_ig(t.owner_id, {**fresh, "launched": (fresh.get("launched") or [])[-50:] + [key]})
+        self._mark(chat_id, mid, {"inline_keyboard": [[{"text": "⏳ Yoqilmoqda…", "callback_data": "noop"}]]})
+        audience = {"age_min": amin_i, "age_max": amax_i, "genders": {"m": [1], "w": [2]}.get(g, [])}
+        try:
+            res = igmod.launch(meta, ig, media_id, daily=daily_f, days=days_i, audience=audience,
+                               goal="qamrov" if goal == "q" else "faollik")
+        except (igmod.MetaError, OSError) as e:
+            fresh = self._ig(t)
+            self._save_ig(t.owner_id, {**fresh, "launched": [k for k in fresh.get("launched") or [] if k != key]})
+            self._mark(chat_id, mid, {"inline_keyboard": [[{"text": "❌ Yoqilmadi", "callback_data": "noop"}]]})
+            self.notify(t.owner_id, f"❌ Reklama yoqilmadi: {e}")
+            return "Xato"
+        fresh = self._ig(t)
+        self._save_ig(t.owner_id, {**fresh, "campaigns": (fresh.get("campaigns") or [])[-19:] + [res]})
+        self._mark(chat_id, mid, {"inline_keyboard": [
+            [{"text": "✅ Yoqildi", "callback_data": "noop"}],
+            [{"text": "⏸ To'xtatish", "callback_data": f"ig:stop:{res['campaign_id']}"}]]})
+        self.notify(t.owner_id, f"🚀 Reklama yoqildi (kampaniya {res['campaign_id']}). Meta tekshiruvidan "
+                                "o'tgach ko'rsatila boshlaydi. Natijalar: /target holat")
+        if t.owner_id != self.admin:
+            self.notify(self.admin, f"🎯 #{t.id} {t.channel_title}: Instagram reklama yoqildi "
+                                    f"({daily_f:g}×{days_i} {res['currency']})")
+        return "Reklama yoqildi 🚀"
 
 
 def _quiz_details(quiz: dict) -> dict:
