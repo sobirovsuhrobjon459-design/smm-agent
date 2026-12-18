@@ -30,6 +30,8 @@ GOALS = {
     "faollik": ("Faollik (layk, izoh, saqlash)", "OUTCOME_ENGAGEMENT", "POST_ENGAGEMENT", "ON_POST"),
     "qamrov": ("Qamrov (ko'proq odam ko'rsin)", "OUTCOME_AWARENESS", "REACH", None),
 }
+METRIC_NAMES = {"reach": "qamrov", "views": "ko'rishlar", "accounts_engaged": "faol odamlar",
+                "total_interactions": "reaksiyalar", "profile_links_taps": "profil havolalari"}
 MAX_DAILY = 100      # bitta kampaniya uchun kunlik byudjet chegarasi (valyuta birligida)
 MAX_DAYS = 30
 
