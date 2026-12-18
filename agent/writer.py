@@ -372,3 +372,45 @@ def instagram_post(topic: str | None = None, client=None) -> dict:
     prompt = f"Mavzu: {topic}" if topic else "Brend faylidagi mavzulardan birini tanlang."
     return _call(prompt, _brand_system(INSTAGRAM_RULES + "\n\n" + IMAGE_RULES + "\n\n" + MATH_RULES),
                  POST_SCHEMA, client)
+
+
+# --- Instagram tahlili va target ---
+
+ANALYSIS_RULES = """\
+Siz Instagram SMM tahlilchisisiz. Sizga akkaunt statistikasi JSON ko'rinishida beriladi. Shu raqamlarga tayanib,
+o'zbek tilida qisqa va aniq hisobot yozing:
+1) <b>Umumiy baho</b>: 2–3 gap (ER va chastotani sohadagi odatiy darajaga solishtiring).
+2) <b>Nima yaxshi ishlayapti</b>: top postlar va post turlaridan xulosa.
+3) <b>Nimani yaxshilash kerak</b>: 3–5 ta aniq tavsiya (post turi, vaqt, chastota, caption, hashteg, bio).
+4) <b>Keyingi 7 kun rejasi</b>: 3–5 ta post g'oyasi (turi + mavzu).
+5) <b>Target uchun</b>: qaysi postni reklama qilish ma'qul va nega (top postlardan biri).
+Raqamlarni to'qimang: faqat berilgan ma'lumotdan foydalaning. Ma'lumot yetmasa, shuni ayting."""
+
+AUDIENCE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "age_min": {"type": "integer"},
+        "age_max": {"type": "integer"},
+        "gender": {"type": "string", "enum": ["all", "male", "female"]},
+        "reason": {"type": "string"},
+    },
+    "required": ["age_min", "age_max", "gender", "reason"],
+    "additionalProperties": False,
+}
+
+
+def instagram_analysis(stats: dict, client=None) -> str:
+    prompt = ("<statistika>\n" + json.dumps(stats, ensure_ascii=False)[:12000] + "\n</statistika>\n\n"
+              "Shu Instagram akkaunt bo'yicha hisobot yozing.")
+    return _call(prompt, _brand_system(ANALYSIS_RULES + "\n\n" + PLAIN_RULES), client=client)
+
+
+def target_audience(caption: str, client=None) -> dict:
+    """Post va brend bo'yicha Instagram target auditoriyasi: yosh oralig'i, jins va qisqa sabab."""
+    prompt = (f"<post>\n{(caption or '')[:2000]}\n</post>\n\nShu Instagram postini O'zbekistonda reklama qilamiz. "
+              "Brenddagi auditoriyaga mos yosh oralig'i (13–65) va jinsni tanlang; reason: 1 gapda nega.")
+    out = _call(prompt, _brand_system("Siz Instagram target mutaxassisisiz."), AUDIENCE_SCHEMA, client)
+    lo = max(13, min(65, int(out.get("age_min") or 18)))
+    hi = max(lo, min(65, int(out.get("age_max") or 45)))
+    return {"age_min": lo, "age_max": hi, "gender": out.get("gender") if out.get("gender") in ("male", "female")
+            else "all", "reason": str(out.get("reason") or "")[:300]}

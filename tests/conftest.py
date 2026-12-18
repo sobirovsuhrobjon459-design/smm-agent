@@ -28,6 +28,7 @@ class FakeAI:
         self.beta = SimpleNamespace(messages=self)
         self.image = NO_IMAGE
         self.verify = [1]
+        self.audience = {"age_min": 16, "age_max": 24, "gender": "all", "reason": "Abituriyentlar"}
         self.reply = {"reply": True, "escalate": False, "text": "<b>Javob</b>"}
 
     def create(self, **kw):
@@ -43,6 +44,8 @@ class FakeAI:
         elif "answer" in props:
             ans = self.verify.pop(0) if len(self.verify) > 1 else self.verify[0]
             text = json.dumps({"working": "...", "answer": ans})
+        elif "age_min" in props:
+            text = json.dumps(self.audience)
         elif "escalate" in props:
             text = json.dumps(self.reply)
         else:

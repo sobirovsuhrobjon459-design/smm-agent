@@ -20,7 +20,7 @@ Render server ── rejalashtiruvchi (har daqiqa) ──► kanallarga post / t
 3. Izohlarga javob kerak bo'lsa: kanalga muhokama guruhi ulang va botni o'sha guruhga qo'shing (bot tugma beradi).
 4. Hammasi: postlar jadval bo'yicha chiqadi. Jadval, brend va izohlar jurnali: chatdagi **Panel** tugmasi.
 
-Buyruqlar: matn yozish (shu mavzuda qoralama), `/post`, `/test`, `/reja`, `/holat`, `/kanallar`, `/dizayn`, `/emoji`, `/panel`, `/insta`, `/youtube`, `/reklama`.
+Buyruqlar: matn yozish (shu mavzuda qoralama), `/post`, `/test`, `/reja`, `/holat`, `/kanallar`, `/dizayn`, `/emoji`, `/panel`, `/insta`, `/youtube`, `/reklama`, `/instagram`, `/tahlil`, `/target`.
 
 ## Platforma egasi uchun (`TELEGRAM_ADMIN_ID`)
 | Buyruq | Nima qiladi |
@@ -42,6 +42,23 @@ bilan chiqadi. O'chirish: `/emoji tozalash`.
 (holati «Egasi»). Ulash: botni kanalga admin qiling. Ro'yxat va uzish: `/kanallar` (uzishdan oldin tasdiqlash so'raladi)
 yoki Panel → Ko'proq → «Kanalni uzish». Uzilgan kanal qayta ulansa, brend va jadval bilan davom etadi.
 
+## Instagram: tahlil va target
+1. Instagram akkaunt **Business yoki Creator** bo'lsin va Facebook sahifaga ulangan bo'lsin.
+2. [Graph API Explorer](https://developers.facebook.com/tools/explorer/) da token oling, ruxsatlar:
+   `instagram_basic, instagram_manage_insights, pages_show_list, pages_read_engagement, ads_management, business_management`.
+3. Botga: `/instagram ulash TOKEN` (xabar darhol o'chiriladi; token panelga chiqmaydi). Uzish: `/instagram uzish`.
+
+| Buyruq | Nima qiladi |
+|---|---|
+| `/tahlil` | Oxirgi 30 post: obunachilar, ER, qamrov, post turlari, eng yaxshi vaqt, top postlar + Claude tavsiyalari va 7 kunlik reja |
+| `/target [kunlik] [kun] [faollik\|qamrov]` | Postni tanlaysiz → Claude auditoriya taklif qiladi (O'zbekiston, yosh, jins) → **✅ Yoqish** bosilgandagina reklama yoqiladi. Standart: kuniga 3 × 5 kun |
+| `/target holat` | Bot yoqgan reklamalar: sarf, qamrov, ko'rish, klik; ⏸ to'xtatish / ▶️ davom ettirish |
+
+Target Meta Marketing API orqali: kampaniya → ad set → creative (mavjud post) → ad avval PAUSED yaratiladi,
+oxirida birdaniga yoqiladi; o'rtada xato bo'lsa kampaniya o'chiriladi. Cheklov: kuniga 100 dan, 30 kundan oshmaydi.
+Ixtiyoriy: `META_APP_ID` va `META_APP_SECRET` berilsa, qisqa token ~60 kunlik tokenga almashtiriladi;
+`META_API_VERSION` (standart `v26.0`).
+
 Yangi mijoz ulanganda, obuna tugashiga 3 kun qolganda va tugaganda bot sizga va mijozga xabar beradi.
 
 ## Xarajat (taxminan)
@@ -57,6 +74,8 @@ Yangi mijoz ulanganda, obuna tugashiga 3 kun qolganda va tugaganda bot sizga va 
 | `ANTHROPIC_API_KEY` | Claude API kaliti |
 | `DATABASE_URL` | Postgres (Render yoki Neon) |
 | `CLAUDE_MODEL`, `REPLY_MODEL` | ixtiyoriy, standart `claude-haiku-5-5` |
+| `META_APP_ID`, `META_APP_SECRET` | ixtiyoriy: Instagram tokenini uzoq muddatliga almashtirish |
+| `META_API_VERSION` | ixtiyoriy, standart `v26.0` |
 | `TELEGRAM_CHANNEL_ID`, `HISTORY_URL` | faqat eski bitta kanalli sozlamani birinchi mijozga ko'chirish uchun |
 
 Start: `python -m agent.server`. Server webhook va «Panel» tugmasini o'zi o'rnatadi.
@@ -76,6 +95,7 @@ baza (Render Basic yoki Neon) ga o'ting.
 | `agent/db.py` | Baza: mijozlar, postlar, izohlar, xarajat |
 | `agent/brand.py` | Brend anketasi → agent yo'riqnomasi |
 | `agent/writer.py` | Claude bilan matn yozish |
+| `agent/instagram.py` | Instagram: ulash, akkaunt tahlili, target (Meta Graph va Marketing API) |
 | `agent/images.py` | Formula, grafik va test rasmlari (1920×1080, 16:9) |
 | `agent/webapp.py`, `agent/static/panel.html` | Mini App paneli |
 | `agent/migrate.py` | Eski bitta kanalli sozlamani birinchi mijozga ko'chirish |
